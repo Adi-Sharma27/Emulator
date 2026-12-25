@@ -17,6 +17,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Locate Gradle project root
+        id: locate
+        shell: bash
+        run: |
+          set -euo pipefail
+          SETTINGS_FILE="$(find . -maxdepth 4 \( -name 'settings.gradle.kts' -o -name 'settings.gradle' -o -name 'settings.gradle.dcl' \) -not -path '*/.git/*' | sort | head -n 1 || true)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Error: No Gradle project (settings.gradle.kts / settings.gradle) found in this repo." >&2
+            echo "Files currently in repository:" >&2
+            find . -maxdepth 3 -not -path '*/.git*' | sort >&2
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          echo "Detected Gradle project root: $PROJECT_DIR"
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK 17 (Temurin)
         uses: actions/setup-java@v4
         with:
@@ -25,6 +41,8 @@ jobs:
 
       - name: Verify pre-installed Android SDK & install API 35 if missing
         shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.locate.outputs.dir }}
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -57,7 +75,7 @@ jobs:
             ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
           fi
 
-          echo "sdk.dir=$SDK_ROOT" > local.properties
+          echo "sdk.dir=$SDK_ROOT" > "$PROJECT_DIR/local.properties"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -66,15 +84,24 @@ jobs:
           validate-wrappers: false
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.locate.outputs.dir }}
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Locate generated APK
         id: apk
         shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.locate.outputs.dir }}
         run: |
-          APK_PATH="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+          set -euo pipefail
+          APK_PATH="$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -name '*.apk' | head -n 1 || true)"
           if [ -z "$APK_PATH" ]; then
-            echo "Error: No debug APK produced." >&2
+            echo "Error: No debug APK produced in $PROJECT_DIR/app/build/outputs/apk/debug." >&2
             exit 1
           fi
           echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
