@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PocketPC Emu</string>
+    <string name="add_game">+ Add Game</string>
+    <string name="tab_recent">Recent</string>
+    <string name="tab_games">Games</string>
+    <string name="tab_settings">Settings</string>
+    <string name="empty_games_title">No games imported yet</string>
+    <string name="empty_games_subtitle">Tap + Add Game to extract .zip, .rar (up to RAR7), .7z, .tar, .tar.gz, .tar.xz, or .jsdos archives directly into your library.</string>
+    <string name="empty_recent_title">No recent sessions</string>
+    <string name="empty_recent_subtitle">Launch any imported game and it will show up here for one-tap resume.</string>
+    <string name="settings_packs_title">Pre-Installed Runtime Packs</string>
+    <string name="settings_device_title">Device &amp; GPU Profile</string>
+    <string name="settings_storage_title">Library &amp; Storage</string>
+    <string name="clear_library">Clear Imported Games</string>
+</resources>
