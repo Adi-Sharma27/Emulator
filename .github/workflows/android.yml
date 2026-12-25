@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       bundle_windows_packs:
-        description: "Bundle optional Windows runtime packs (if scripts/fetch_runtime_packs.sh is present)"
+        description: "Bundle DXVK 1.10.3 + VKD3D-Proton 3.2 + Box64 v0.4.4 x86 libs inside APK (~45 MB extra)"
         required: false
         default: "true"
         type: choice
         options: [ "true", "false" ]
       bundle_wine:
-        description: "Bundle Wine archive (if supported by scripts/fetch_runtime_packs.sh; makes APK much larger)"
+        description: "Also bundle latest Kron4ek Wine WoW64 Linux archive inside APK (large APK)"
         required: false
         default: "false"
         type: choice
@@ -23,88 +23,59 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Locate Android project & verify version
+      - name: Locate Android project and block stale v1 files
         id: locate
+        shell: bash
         run: |
           set -euo pipefail
-          echo "Commit SHA: ${GITHUB_SHA}"
-          echo "Repository root contents:"
+          echo "Building commit: ${{ github.sha }}"
+          echo "Repo root files:"
           ls -la
 
-          SELECTED=""
-          FIRST_FOUND=""
-          while IFS= read -r settings_file; do
-            dir="$(dirname "$settings_file")"
-            if [ -z "$FIRST_FOUND" ]; then
-              FIRST_FOUND="$dir"
+          if [ -f "./settings.gradle.kts" ] || [ -f "./settings.gradle" ]; then
+            PROJECT_DIR="."
+          else
+            mapfile -t FOUND < <(find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | sort)
+            if [ "${#FOUND[@]}" -eq 0 ]; then
+              echo "::error::No settings.gradle.kts or settings.gradle found within 3 levels of repo root."
+              exit 1
             fi
-
-            if [ -d "$dir/app/src/main" ] && grep -rqE 'Last Import Diagnostics|Game Import Failed|junrar:8\.1\.2' "$dir/app" 2>/dev/null; then
-              echo "FOUND v2 candidate: $dir"
-              if [ -z "$SELECTED" ]; then
-                SELECTED="$dir"
-              fi
-            else
-              echo "FOUND candidate (no v2 diagnostic markers detected): $dir"
+            if [ "${#FOUND[@]}" -gt 1 ]; then
+              echo "::error::Multiple Gradle projects found in this repo (remove the old copy or extra nested folder):"
+              printf '  %s\n' "${FOUND[@]}"
+              exit 1
             fi
-          done < <(find . -maxdepth 4 -path './.git' -prune -o \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -print | sort)
+            PROJECT_DIR="$(dirname "${FOUND[0]}")"
+          fi
 
-          if [ -z "$FIRST_FOUND" ]; then
-            echo "::error::No settings.gradle.kts or settings.gradle found in the repository."
+          DUP_COUNT=$(find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | wc -l)
+          if [ "$DUP_COUNT" -gt 1 ]; then
+            echo "::error::Duplicate Gradle projects detected. Delete the leftover subfolder so the wrong copy isn't built:"
+            find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | sort
             exit 1
           fi
 
-          if [ -z "$SELECTED" ]; then
-            SELECTED="$FIRST_FOUND"
-            echo "::warning::Could not find v2 markers (Last Import Diagnostics / Game Import Failed / junrar:8.1.2) in $SELECTED — check that old v1 files were not left in the repo."
+          echo "Selected PROJECT_DIR=$PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+          if [ -d "$PROJECT_DIR/app/src/main" ] && grep -rnE "Add Game Archive|Search library\.\.\." "$PROJECT_DIR/app/src/main" >/dev/null 2>&1; then
+            echo "::error::Old v1 UI detected in $PROJECT_DIR/app/src/main. Delete the old files and upload the latest package."
+            grep -rnE "Add Game Archive|Search library\.\.\." "$PROJECT_DIR/app/src/main" || true
+            exit 1
           fi
 
-          COMPILE_SDK="$(grep -oE 'compileSdk[[:space:]]*=?[[:space:]]*[0-9]+' "$SELECTED"/app/build.gradle* 2>/dev/null | grep -oE '[0-9]+' | head -n 1 || true)"
-          COMPILE_SDK="${COMPILE_SDK:-35}"
-
-          GRADLE_VER="8.9"
-          if [ -f "$SELECTED/gradle/wrapper/gradle-wrapper.properties" ]; then
-            PARSED_GRADLE="$(grep -oE 'gradle-[0-9]+\.[0-9]+(\.[0-9]+)?' "$SELECTED/gradle/wrapper/gradle-wrapper.properties" | head -n 1 | sed 's/^gradle-//' || true)"
-            if [ -n "$PARSED_GRADLE" ]; then
-              GRADLE_VER="$PARSED_GRADLE"
-            fi
-          fi
-
-          {
-            echo "project_dir=$SELECTED"
-            echo "compile_sdk=$COMPILE_SDK"
-            echo "gradle_version=$GRADLE_VER"
-          } >> "$GITHUB_OUTPUT"
-
-          echo "PROJECT_DIR=$SELECTED" >> "$GITHUB_ENV"
-          echo "Selected project: $SELECTED"
-          echo "Detected compileSdk: $COMPILE_SDK"
-          echo "Detected Gradle version: $GRADLE_VER"
-
-          echo "### Build Verification" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Commit:** \`${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Project directory:** \`${SELECTED}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **compileSdk / Gradle:** \`${COMPILE_SDK}\` / \`${GRADLE_VER}\`" >> "$GITHUB_STEP_SUMMARY"
-
-          if ls "$SELECTED"/app/build.gradle* >/dev/null 2>&1; then
-            echo "App config:"
-            grep -E 'applicationId|versionCode|versionName|minSdk|targetSdk|compileSdk' "$SELECTED"/app/build.gradle* || true
-          fi
-
-          if [ -d "$SELECTED/app/src/main" ] && grep -rqE 'tabCores|>Cores<|"Cores"|Search library\.\.\.' "$SELECTED/app/src/main" 2>/dev/null; then
-            echo "::warning::Detected legacy v1 UI strings ('Cores' tab or 'Search library...') inside $SELECTED/app/src/main."
-            echo "- **Warning:** Legacy UI strings (\`Cores\` / \`Search library...\`) were still found in \`$SELECTED/app/src/main\`." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- **Legacy UI check:** No \`Cores\` tab or \`Search library...\` strings found." >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "App Gradle config:"
+            grep -E "versionCode|versionName|compileSdk|targetSdk|junrar" "$PROJECT_DIR/app/build.gradle.kts" || true
           fi
 
       - name: Set up JDK 17
@@ -112,60 +83,96 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          verify-signature: true
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: ${{ steps.locate.outputs.gradle_version }}
-          cache-provider: basic
-          validate-wrappers: false
-
-      - name: Install Android SDK Platform & accept licenses
+      - name: Ensure Android SDK 35 components
+        shell: bash
         run: |
           set -euo pipefail
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          test -x "$SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-${{ steps.locate.outputs.compile_sdk }}" "build-tools;${{ steps.locate.outputs.compile_sdk }}.0.0" || "$SDKMANAGER" "platforms;android-${{ steps.locate.outputs.compile_sdk }}"
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-      - name: Run optional asset/icon scripts (if present)
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_DIR"
+            exit 1
+          fi
+
+          (yes || true) | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Generate launcher icons
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "scripts/generate_icons.py" ]; then
+            echo "::error::Missing scripts/generate_icons.py in ${{ steps.locate.outputs.project_dir }}"
+            exit 1
+          fi
+          python3 scripts/generate_icons.py
+
+      - name: Fetch offline runtime packs (create-dosbox / js-dos v7 + Windows packs)
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
         env:
           BUNDLE_WINDOWS_PACKS: ${{ github.event.inputs.bundle_windows_packs || 'true' }}
           BUNDLE_WINE: ${{ github.event.inputs.bundle_wine || 'false' }}
         run: |
           set -euo pipefail
-          cd "$PROJECT_DIR"
-          if [ -f "scripts/generate_icons.py" ]; then
-            python3 scripts/generate_icons.py
+          if [ ! -f "scripts/fetch_runtime_packs.sh" ]; then
+            echo "::error::Missing scripts/fetch_runtime_packs.sh in ${{ steps.locate.outputs.project_dir }}"
+            exit 1
           fi
-          if [ -f "scripts/fetch_runtime_packs.sh" ]; then
-            sed -i 's/\r$//' scripts/fetch_runtime_packs.sh
-            chmod +x scripts/fetch_runtime_packs.sh
-            bash scripts/fetch_runtime_packs.sh
-          fi
+          chmod +x scripts/fetch_runtime_packs.sh
+          bash scripts/fetch_runtime_packs.sh
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.9"
 
       - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
         run: |
           set -euo pipefail
-          cd "$PROJECT_DIR"
-          if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
-            sed -i 's/\r$//' ./gradlew
+          if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew --no-daemon :app:assembleDebug
+            ./gradlew --no-daemon clean :app:assembleDebug
           else
-            gradle --no-daemon :app:assembleDebug
+            gradle --no-daemon clean :app:assembleDebug
           fi
+          ls -lh app/build/outputs/apk/debug/
 
-      - name: Verify APK output
+      - name: Tag APK with build number and commit SHA
+        id: pkg
+        shell: bash
         run: |
           set -euo pipefail
-          ls -lh "$PROJECT_DIR/app/build/outputs/apk/debug/"
-          test -f "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          OUT_APK="${{ steps.locate.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$OUT_APK" ]; then
+            echo "::error::Expected APK not found at $OUT_APK"
+            exit 1
+          fi
+          DEST="$RUNNER_TEMP/PocketPC-Emu-build${{ github.run_number }}-${SHORT_SHA}.apk"
+          cp "$OUT_APK" "$DEST"
+          echo "apk_path=$DEST" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Debug APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: PocketPC-Emu-run-${{ github.run_number }}-apk
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          name: PocketPC-Emu-build-${{ github.run_number }}
+          path: ${{ steps.pkg.outputs.apk_path }}
           if-no-files-found: error
-          overwrite: true
+          retention-days: 14
