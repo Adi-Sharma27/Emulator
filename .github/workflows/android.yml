@@ -83,14 +83,62 @@ jobs:
           gradle-version: '8.9'
           validate-wrappers: false
 
+      - name: Configure Google Maven Central mirror init script
+        id: mirror
+        shell: bash
+        run: |
+          set -euo pipefail
+          INIT_SCRIPT="${RUNNER_TEMP:-/tmp}/maven-mirror.gradle"
+          cat <<'EOF' > "$INIT_SCRIPT"
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def mirrorUri = new URI("https://maven-central.storage-download.googleapis.com/maven2/")
+          def fallbackUri = new URI("https://repo.maven.apache.org/maven2/")
+          def centralHosts = ["repo.maven.apache.org", "repo1.maven.org", "repo.maven.org"]
+
+          def rewriteRepos = { repos ->
+              repos.withType(MavenArtifactRepository).configureEach { repo ->
+                  if (repo.name == "MavenCentralFallback") return
+                  def u = repo.url?.toString() ?: ""
+                  if (centralHosts.any { u.contains(it) }) {
+                      repo.setUrl(mirrorUri)
+                      println "[mirror] Redirected ${repo.name} (${u}) -> ${mirrorUri}"
+                  }
+              }
+          }
+
+          gradle.beforeSettings { settings ->
+              rewriteRepos(settings.buildscript.repositories)
+              rewriteRepos(settings.pluginManagement.repositories)
+          }
+
+          gradle.settingsEvaluated { settings ->
+              rewriteRepos(settings.dependencyResolutionManagement.repositories)
+              [settings.pluginManagement.repositories, settings.dependencyResolutionManagement.repositories].each { repos ->
+                  if (repos.findByName("MavenCentralFallback") == null) {
+                      repos.maven { r ->
+                          r.name = "MavenCentralFallback"
+                          r.url = fallbackUri
+                      }
+                  }
+              }
+          }
+
+          gradle.beforeProject { project ->
+              rewriteRepos(project.buildscript.repositories)
+          }
+          EOF
+          echo "script=$INIT_SCRIPT" >> "$GITHUB_OUTPUT"
+
       - name: Build Debug APK
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.locate.outputs.dir }}
+          INIT_SCRIPT: ${{ steps.mirror.outputs.script }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          gradle assembleDebug --no-daemon --stacktrace
+          gradle assembleDebug --no-daemon --stacktrace --init-script "$INIT_SCRIPT"
 
       - name: Locate generated APK
         id: apk
