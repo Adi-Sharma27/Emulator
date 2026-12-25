@@ -1,164 +1,171 @@
-name: Build PocketPC Emu Android APK
+name: Build PocketPC Emu APK
 
 on:
   push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
+    branches: [ "main", "master" ]
   workflow_dispatch:
+    inputs:
+      bundle_windows_packs:
+        description: "Bundle optional Windows runtime packs (if scripts/fetch_runtime_packs.sh is present)"
+        required: false
+        default: "true"
+        type: choice
+        options: [ "true", "false" ]
+      bundle_wine:
+        description: "Bundle Wine archive (if supported by scripts/fetch_runtime_packs.sh; makes APK much larger)"
+        required: false
+        default: "false"
+        type: choice
+        options: [ "false", "true" ]
+
+permissions:
+  contents: read
 
 jobs:
-  build-debug-apk:
-    name: Compile Android Debug APK
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Locate Gradle project root
+      - name: Locate Android project & verify version
         id: locate
-        shell: bash
         run: |
           set -euo pipefail
-          SETTINGS_FILE="$(find . -maxdepth 4 \( -name 'settings.gradle.kts' -o -name 'settings.gradle' -o -name 'settings.gradle.dcl' \) -not -path '*/.git/*' | sort | head -n 1 || true)"
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "Error: No Gradle project (settings.gradle.kts / settings.gradle) found in this repo." >&2
-            echo "Files currently in repository:" >&2
-            find . -maxdepth 3 -not -path '*/.git*' | sort >&2
+          echo "Commit SHA: ${GITHUB_SHA}"
+          echo "Repository root contents:"
+          ls -la
+
+          SELECTED=""
+          FIRST_FOUND=""
+          while IFS= read -r settings_file; do
+            dir="$(dirname "$settings_file")"
+            if [ -z "$FIRST_FOUND" ]; then
+              FIRST_FOUND="$dir"
+            fi
+
+            if [ -d "$dir/app/src/main" ] && grep -rqE 'Last Import Diagnostics|Game Import Failed|junrar:8\.1\.2' "$dir/app" 2>/dev/null; then
+              echo "FOUND v2 candidate: $dir"
+              if [ -z "$SELECTED" ]; then
+                SELECTED="$dir"
+              fi
+            else
+              echo "FOUND candidate (no v2 diagnostic markers detected): $dir"
+            fi
+          done < <(find . -maxdepth 4 -path './.git' -prune -o \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -print | sort)
+
+          if [ -z "$FIRST_FOUND" ]; then
+            echo "::error::No settings.gradle.kts or settings.gradle found in the repository."
             exit 1
           fi
-          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
-          echo "Detected Gradle project root: $PROJECT_DIR"
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
-      - name: Set up JDK 17 (Temurin)
-        uses: actions/setup-java@v4
+          if [ -z "$SELECTED" ]; then
+            SELECTED="$FIRST_FOUND"
+            echo "::warning::Could not find v2 markers (Last Import Diagnostics / Game Import Failed / junrar:8.1.2) in $SELECTED — check that old v1 files were not left in the repo."
+          fi
+
+          COMPILE_SDK="$(grep -oE 'compileSdk[[:space:]]*=?[[:space:]]*[0-9]+' "$SELECTED"/app/build.gradle* 2>/dev/null | grep -oE '[0-9]+' | head -n 1 || true)"
+          COMPILE_SDK="${COMPILE_SDK:-35}"
+
+          GRADLE_VER="8.9"
+          if [ -f "$SELECTED/gradle/wrapper/gradle-wrapper.properties" ]; then
+            PARSED_GRADLE="$(grep -oE 'gradle-[0-9]+\.[0-9]+(\.[0-9]+)?' "$SELECTED/gradle/wrapper/gradle-wrapper.properties" | head -n 1 | sed 's/^gradle-//' || true)"
+            if [ -n "$PARSED_GRADLE" ]; then
+              GRADLE_VER="$PARSED_GRADLE"
+            fi
+          fi
+
+          {
+            echo "project_dir=$SELECTED"
+            echo "compile_sdk=$COMPILE_SDK"
+            echo "gradle_version=$GRADLE_VER"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "PROJECT_DIR=$SELECTED" >> "$GITHUB_ENV"
+          echo "Selected project: $SELECTED"
+          echo "Detected compileSdk: $COMPILE_SDK"
+          echo "Detected Gradle version: $GRADLE_VER"
+
+          echo "### Build Verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Commit:** \`${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Project directory:** \`${SELECTED}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **compileSdk / Gradle:** \`${COMPILE_SDK}\` / \`${GRADLE_VER}\`" >> "$GITHUB_STEP_SUMMARY"
+
+          if ls "$SELECTED"/app/build.gradle* >/dev/null 2>&1; then
+            echo "App config:"
+            grep -E 'applicationId|versionCode|versionName|minSdk|targetSdk|compileSdk' "$SELECTED"/app/build.gradle* || true
+          fi
+
+          if [ -d "$SELECTED/app/src/main" ] && grep -rqE 'tabCores|>Cores<|"Cores"|Search library\.\.\.' "$SELECTED/app/src/main" 2>/dev/null; then
+            echo "::warning::Detected legacy v1 UI strings ('Cores' tab or 'Search library...') inside $SELECTED/app/src/main."
+            echo "- **Warning:** Legacy UI strings (\`Cores\` / \`Search library...\`) were still found in \`$SELECTED/app/src/main\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- **Legacy UI check:** No \`Cores\` tab or \`Search library...\` strings found." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
-      - name: Verify pre-installed Android SDK & install API 35 if missing
-        shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.locate.outputs.dir }}
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "Using ANDROID_HOME=$SDK_ROOT"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-
-          SDKMANAGER=""
-          if command -v sdkmanager >/dev/null 2>&1; then
-            SDKMANAGER="$(command -v sdkmanager)"
-          elif [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          else
-            FOUND="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
-            if [ -n "$FOUND" ]; then
-              SDKMANAGER="$FOUND"
-            fi
-          fi
-
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-            if [ ! -d "$SDK_ROOT/platforms/android-35" ]; then
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35"
-            fi
-            if [ ! -d "$SDK_ROOT/build-tools/35.0.0" ] && [ ! -d "$SDK_ROOT/build-tools/35.0.1" ]; then
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;35.0.0"
-            fi
-          else
-            echo "sdkmanager not found on PATH; relying on runner pre-installed Android SDK."
-            ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
-          fi
-
-          echo "sdk.dir=$SDK_ROOT" > "$PROJECT_DIR/local.properties"
-
-      - name: Set up Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '8.9'
+          gradle-version: ${{ steps.locate.outputs.gradle_version }}
+          cache-provider: basic
           validate-wrappers: false
 
-      - name: Configure Google Maven Central mirror init script
-        id: mirror
-        shell: bash
+      - name: Install Android SDK Platform & accept licenses
         run: |
           set -euo pipefail
-          INIT_SCRIPT="${RUNNER_TEMP:-/tmp}/maven-mirror.gradle"
-          cat <<'EOF' > "$INIT_SCRIPT"
-          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-${{ steps.locate.outputs.compile_sdk }}" "build-tools;${{ steps.locate.outputs.compile_sdk }}.0.0" || "$SDKMANAGER" "platforms;android-${{ steps.locate.outputs.compile_sdk }}"
 
-          def mirrorUri = new URI("https://maven-central.storage-download.googleapis.com/maven2/")
-          def fallbackUri = new URI("https://repo.maven.apache.org/maven2/")
-          def centralHosts = ["repo.maven.apache.org", "repo1.maven.org", "repo.maven.org"]
-
-          def rewriteRepos = { repos ->
-              repos.withType(MavenArtifactRepository).configureEach { repo ->
-                  if (repo.name == "MavenCentralFallback") return
-                  def u = repo.url?.toString() ?: ""
-                  if (centralHosts.any { u.contains(it) }) {
-                      repo.setUrl(mirrorUri)
-                      println "[mirror] Redirected ${repo.name} (${u}) -> ${mirrorUri}"
-                  }
-              }
-          }
-
-          gradle.beforeSettings { settings ->
-              rewriteRepos(settings.buildscript.repositories)
-              rewriteRepos(settings.pluginManagement.repositories)
-          }
-
-          gradle.settingsEvaluated { settings ->
-              rewriteRepos(settings.dependencyResolutionManagement.repositories)
-              [settings.pluginManagement.repositories, settings.dependencyResolutionManagement.repositories].each { repos ->
-                  if (repos.findByName("MavenCentralFallback") == null) {
-                      repos.maven { r ->
-                          r.name = "MavenCentralFallback"
-                          r.url = fallbackUri
-                      }
-                  }
-              }
-          }
-
-          gradle.beforeProject { project ->
-              rewriteRepos(project.buildscript.repositories)
-          }
-          EOF
-          echo "script=$INIT_SCRIPT" >> "$GITHUB_OUTPUT"
-
-      - name: Build Debug APK
-        shell: bash
+      - name: Run optional asset/icon scripts (if present)
         env:
-          PROJECT_DIR: ${{ steps.locate.outputs.dir }}
-          INIT_SCRIPT: ${{ steps.mirror.outputs.script }}
+          BUNDLE_WINDOWS_PACKS: ${{ github.event.inputs.bundle_windows_packs || 'true' }}
+          BUNDLE_WINE: ${{ github.event.inputs.bundle_wine || 'false' }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          gradle assembleDebug --no-daemon --stacktrace --init-script "$INIT_SCRIPT"
+          if [ -f "scripts/generate_icons.py" ]; then
+            python3 scripts/generate_icons.py
+          fi
+          if [ -f "scripts/fetch_runtime_packs.sh" ]; then
+            sed -i 's/\r$//' scripts/fetch_runtime_packs.sh
+            chmod +x scripts/fetch_runtime_packs.sh
+            bash scripts/fetch_runtime_packs.sh
+          fi
 
-      - name: Locate generated APK
-        id: apk
-        shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.locate.outputs.dir }}
+      - name: Build Debug APK
         run: |
           set -euo pipefail
-          APK_PATH="$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -name '*.apk' | head -n 1 || true)"
-          if [ -z "$APK_PATH" ]; then
-            echo "Error: No debug APK produced in $PROJECT_DIR/app/build/outputs/apk/debug." >&2
-            exit 1
+          cd "$PROJECT_DIR"
+          if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+            sed -i 's/\r$//' ./gradlew
+            chmod +x ./gradlew
+            ./gradlew --no-daemon :app:assembleDebug
+          else
+            gradle --no-daemon :app:assembleDebug
           fi
-          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
-          ls -lh "$APK_PATH"
 
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
+      - name: Verify APK output
+        run: |
+          set -euo pipefail
+          ls -lh "$PROJECT_DIR/app/build/outputs/apk/debug/"
+          test -f "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v7
         with:
-          name: PocketPC-Emu-debug-apk
-          path: ${{ steps.apk.outputs.path }}
+          name: PocketPC-Emu-run-${{ github.run_number }}-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 30
+          overwrite: true
