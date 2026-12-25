@@ -60,10 +60,23 @@ class StorageRepository(private val context: Context) {
         return base
     }
 
+    fun safeId(raw: String): String =
+        raw.replace(Regex("[^a-zA-Z0-9_-]"), "").ifBlank { "default" }
+
+    fun getBundlesRoot(): File {
+        val dir = File(context.filesDir, "bundles")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
     fun getSavesRoot(): File {
         val dir = File(context.filesDir, "saves")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    fun getDosSaveFile(gameId: String): File {
+        return File(getSavesRoot(), "${safeId(gameId)}.changes.jsdos")
     }
 
     fun getRuntimesRoot(): File {
@@ -111,6 +124,8 @@ class StorageRepository(private val context: Context) {
         if (deleteFiles && target.installDir.isNotBlank()) {
             runCatching { File(target.installDir).deleteRecursively() }
             runCatching { File(getContainersRoot(), id).deleteRecursively() }
+            runCatching { File(getBundlesRoot(), "${safeId(id)}.jsdos").delete() }
+            runCatching { getDosSaveFile(id).delete() }
         }
         return true
     }

@@ -28,6 +28,11 @@ import androidx.webkit.WebViewAssetLoader
 import com.pocketpc.emu.archive.ArchiveInstaller
 import com.pocketpc.emu.bridge.NativeBridge
 import com.pocketpc.emu.runtime.ContainerLauncher
+import com.pocketpc.emu.runtime.DosBundlePacker
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.net.URLEncoder
 import com.pocketpc.emu.runtime.RuntimeManager
 import com.pocketpc.emu.storage.StorageRepository
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +48,7 @@ class MainActivity : AppCompatActivity(), NativeBridge.BridgeCallbacks {
     private lateinit var storage: StorageRepository
     private lateinit var installer: ArchiveInstaller
     private lateinit var runtimeManager: RuntimeManager
+    private lateinit var dosPacker: DosBundlePacker
     private lateinit var launcher: ContainerLauncher
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -119,7 +125,8 @@ class MainActivity : AppCompatActivity(), NativeBridge.BridgeCallbacks {
 
         storage = StorageRepository(this)
         installer = ArchiveInstaller(this, storage)
-        runtimeManager = RuntimeManager(storage)
+        runtimeManager = RuntimeManager(this, storage)
+        dosPacker = DosBundlePacker(storage)
         launcher = ContainerLauncher(storage, runtimeManager)
 
         val settings = storage.getSettingsJson()
@@ -151,11 +158,64 @@ class MainActivity : AppCompatActivity(), NativeBridge.BridgeCallbacks {
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest
-            ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+            ): WebResourceResponse? {
+                val url = request.url
+                if (url.host == "appassets.androidplatform.net") {
+                    val path = url.path ?: ""
+
+                    // Stream generated .jsdos game bundle from filesDir/bundles/
+                    if (path.startsWith("/game-bundle/") && path.endsWith(".jsdos")) {
+                        val id = storage.safeId(path.removePrefix("/game-bundle/").removeSuffix(".jsdos"))
+                        val file = File(storage.getBundlesRoot(), "$id.jsdos")
+                        return if (file.exists() && file.isFile) {
+                            WebResourceResponse(
+                                "application/zip",
+                                null,
+                                200,
+                                "OK",
+                                mapOf("Cache-Control" to "no-store"),
+                                FileInputStream(file)
+                            )
+                        } else {
+                            WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                        }
+                    }
+
+                    // Stream saved .changes.jsdos state from filesDir/saves/
+                    if (path.startsWith("/game-save/") && path.endsWith(".jsdos")) {
+                        val id = storage.safeId(path.removePrefix("/game-save/").removeSuffix(".jsdos"))
+                        val file = storage.getDosSaveFile(id)
+                        return if (file.exists() && file.isFile) {
+                            WebResourceResponse(
+                                "application/zip",
+                                null,
+                                200,
+                                "OK",
+                                mapOf("Cache-Control" to "no-store"),
+                                FileInputStream(file)
+                            )
+                        } else {
+                            WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                        }
+                    }
+                }
+
+                val resp = assetLoader.shouldInterceptRequest(url) ?: return null
+                val lower = (url.path ?: "").lowercase()
+                when {
+                    lower.endsWith(".wasm") -> resp.mimeType = "application/wasm"
+                    lower.endsWith(".js") || lower.endsWith(".mjs") -> resp.mimeType = "application/javascript"
+                    lower.endsWith(".css") -> resp.mimeType = "text/css"
+                    lower.endsWith(".json") -> resp.mimeType = "application/json"
+                    lower.endsWith(".html") -> resp.mimeType = "text/html"
+                    lower.endsWith(".jsdos") || lower.endsWith(".zip") -> resp.mimeType = "application/zip"
+                }
+                return resp
+            }
         }
 
         webView.addJavascriptInterface(
-            NativeBridge(this, storage, runtimeManager, this),
+            NativeBridge(this, storage, runtimeManager, dosPacker, this),
             "AndroidBridge"
         )
 
@@ -253,6 +313,20 @@ class MainActivity : AppCompatActivity(), NativeBridge.BridgeCallbacks {
             }.toString()
 
         storage.upsertGame(game.copy(lastPlayedAt = System.currentTimeMillis()))
+
+        if (game.coreType == "dos" && runtimeManager.isBundledDosAvailable()) {
+            val encodedId = URLEncoder.encode(game.id, "UTF-8")
+            val encodedMode = URLEncoder.encode(mode, "UTF-8")
+            val playerUrl = "https://appassets.androidplatform.net/assets/www/dos-player.html?gameId=$encodedId&mode=$encodedMode"
+            runOnUiThread {
+                webView.loadUrl(playerUrl)
+            }
+            return JSONObject().apply {
+                put("started", true)
+                put("mode", "embedded_dos")
+                put("playerUrl", playerUrl)
+            }.toString()
+        }
 
         val res = launcher.prepareAndLaunch(
             scope = scope,

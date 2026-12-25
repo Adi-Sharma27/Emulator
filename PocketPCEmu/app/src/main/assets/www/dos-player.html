@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <title>PocketPC Emu — DOS Player</title>
+  <link rel="stylesheet" href="./jsdos/js-dos.css" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b14;
+      color: #e6eefc;
+      font-family: system-ui, -apple-system, Roboto, sans-serif;
+    }
+    #topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 44px;
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      background: rgba(11, 18, 32, 0.92);
+      border-bottom: 1px solid rgba(96, 165, 250, 0.25);
+    }
+    #title {
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 45vw;
+    }
+    .actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    button {
+      background: #172554;
+      color: #dbeafe;
+      border: 1px solid #3b82f6;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    button.danger {
+      background: #450a0a;
+      border-color: #ef4444;
+      color: #fecaca;
+    }
+    #dos-wrap {
+      position: fixed;
+      top: 44px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: #000;
+    }
+    #dos {
+      width: 100%;
+      height: 100%;
+    }
+    #status {
+      position: fixed;
+      inset: 44px 0 0 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      background: #070b14;
+      z-index: 9998;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    #toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.95);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      z-index: 10000;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    #toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <div id="title">Starting MS-DOS...</div>
+    <div class="actions">
+      <button id="btn-save">Save</button>
+      <button id="btn-pause">Pause</button>
+      <button id="btn-exit" class="danger">Exit</button>
+    </div>
+  </div>
+
+  <div id="dos-wrap">
+    <div id="dos"></div>
+  </div>
+  <div id="status">Packing game files into offline .jsdos bundle...</div>
+  <div id="toast"></div>
+
+  <script src="./jsdos/js-dos.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const gameId = params.get("gameId") || "";
+    const mode = params.get("mode") || "play";
+
+    const statusEl = document.getElementById("status");
+    const titleEl = document.getElementById("title");
+    const toastEl = document.getElementById("toast");
+    const btnSave = document.getElementById("btn-save");
+    const btnPause = document.getElementById("btn-pause");
+    const btnExit = document.getElementById("btn-exit");
+
+    let dosProps = null;
+    let activeCi = null;
+    let paused = false;
+    let exiting = false;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastEl.classList.remove("show"), 2000);
+    }
+
+    function bytesToBase64(bytes) {
+      const chunkSize = 0x8000;
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+      }
+      return btoa(binary);
+    }
+
+    async function persistGameSave() {
+      if (!activeCi || typeof activeCi.persist !== "function") {
+        showToast("Game not ready to save yet");
+        return false;
+      }
+      try {
+        const changes = await activeCi.persist();
+        if (!changes || !changes.length) {
+          showToast("No changes to save");
+          return false;
+        }
+        const ok = window.AndroidBridge.saveDosState(gameId, bytesToBase64(changes));
+        showToast(ok ? "Saved offline" : "Save failed");
+        return ok;
+      } catch (err) {
+        showToast("Save error: " + (err && err.message ? err.message : err));
+        return false;
+      }
+    }
+
+    async function exitToLibrary() {
+      if (exiting) return;
+      exiting = true;
+      btnExit.disabled = true;
+      if (activeCi) {
+        await persistGameSave();
+      }
+      if (dosProps && typeof dosProps.stop === "function") {
+        try { await dosProps.stop(); } catch (_) {}
+      }
+      location.replace("./index.html");
+    }
+
+    window.__onAndroidBack = function () {
+      exitToLibrary();
+      return true;
+    };
+
+    btnSave.addEventListener("click", persistGameSave);
+    btnPause.addEventListener("click", () => {
+      if (!dosProps || typeof dosProps.setPaused !== "function") return;
+      paused = !paused;
+      dosProps.setPaused(paused);
+      btnPause.textContent = paused ? "Resume" : "Pause";
+    });
+    btnExit.addEventListener("click", exitToLibrary);
+
+    async function boot() {
+      if (!window.AndroidBridge) {
+        statusEl.textContent = "AndroidBridge missing — open inside PocketPC Emu APK.";
+        return;
+      }
+
+      const rawInfo = window.AndroidBridge.prepareDosBundle(gameId, mode);
+      const info = JSON.parse(rawInfo || "{}");
+      if (!info.ok) {
+        statusEl.textContent = info.error || "Unable to prepare DOS bundle.";
+        return;
+      }
+
+      titleEl.textContent = info.title || "MS-DOS Game";
+      statusEl.textContent = "Loading offline bundle & save state...";
+
+      const bundleResp = await fetch(info.bundleUrl, { cache: "no-store" });
+      if (!bundleResp.ok) {
+        statusEl.textContent = "Failed to read .jsdos bundle (HTTP " + bundleResp.status + ").";
+        return;
+      }
+      const bundleBytes = new Uint8Array(await bundleResp.arrayBuffer());
+
+      const initFs = [bundleBytes];
+      if (info.hasSave) {
+        const saveResp = await fetch(info.saveUrl, { cache: "no-store" });
+        if (saveResp.ok) {
+          initFs.push(new Uint8Array(await saveResp.arrayBuffer()));
+        }
+      }
+
+      statusEl.style.display = "none";
+
+      dosProps = Dos(document.getElementById("dos"), {
+        pathPrefix: "./jsdos/emulators/",
+        initFs: initFs,
+        autoStart: true,
+        backend: "dosbox",
+        workerThread: false,
+        imageRendering: "pixelated",
+        fsChanges: { local: false },
+        onEvent: (event, ci) => {
+          if (event === "ci-ready") {
+            activeCi = ci;
+            showToast(info.hasSave ? "Loaded save state" : "DOS game running offline");
+          }
+        }
+      });
+
+      if (dosProps && typeof dosProps.setNoCloud === "function") {
+        dosProps.setNoCloud(true);
+      }
+    }
+
+    boot().catch((err) => {
+      statusEl.style.display = "flex";
+      statusEl.textContent = "Launch error: " + (err && err.message ? err.message : err);
+    });
+  </script>
+</body>
+</html>

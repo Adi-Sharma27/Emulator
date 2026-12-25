@@ -4,17 +4,21 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import com.pocketpc.emu.model.GameEntry
+import com.pocketpc.emu.runtime.DosBundlePacker
 import com.pocketpc.emu.runtime.RuntimeManager
 import com.pocketpc.emu.storage.StorageRepository
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.FileOutputStream
 
 class NativeBridge(
     private val context: Context,
     private val storage: StorageRepository,
     private val runtimeManager: RuntimeManager,
+    private val dosPacker: DosBundlePacker,
     private val callbacks: BridgeCallbacks
 ) {
     interface BridgeCallbacks {
@@ -120,6 +124,59 @@ class NativeBridge(
     @JavascriptInterface
     fun launchGame(gameId: String, mode: String): String =
         callbacks.onLaunchGame(gameId, mode)
+
+    @JavascriptInterface
+    fun prepareDosBundle(gameId: String, mode: String): String {
+        val game = storage.listGames().firstOrNull { it.id == gameId }
+            ?: return JSONObject().apply {
+                put("ok", false)
+                put("error", "Game not found in library.")
+            }.toString()
+
+        val result = dosPacker.buildBundle(game, mode)
+        return result.fold(
+            onSuccess = {
+                val safeId = storage.safeId(game.id)
+                val saveFile = storage.getDosSaveFile(game.id)
+                JSONObject().apply {
+                    put("ok", true)
+                    put("title", game.title)
+                    put("bundleUrl", "https://appassets.androidplatform.net/game-bundle/$safeId.jsdos")
+                    put("hasSave", saveFile.exists() && saveFile.length() > 0L)
+                    put("saveUrl", "https://appassets.androidplatform.net/game-save/$safeId.jsdos")
+                }
+            },
+            onFailure = { err ->
+                JSONObject().apply {
+                    put("ok", false)
+                    put("error", err.message ?: "Failed to build .jsdos bundle.")
+                }
+            }
+        ).toString()
+    }
+
+    @JavascriptInterface
+    fun saveDosState(gameId: String, base64Data: String): Boolean {
+        return runCatching {
+            val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+            val saveFile = storage.getDosSaveFile(gameId)
+            val tmpFile = storage.getDosSaveFile("${gameId}_tmp")
+            FileOutputStream(tmpFile).use { it.write(bytes) }
+            if (saveFile.exists()) saveFile.delete()
+            tmpFile.renameTo(saveFile)
+        }.getOrDefault(false)
+    }
+
+    @JavascriptInterface
+    fun hasDosSave(gameId: String): Boolean {
+        val f = storage.getDosSaveFile(gameId)
+        return f.exists() && f.length() > 0L
+    }
+
+    @JavascriptInterface
+    fun deleteDosSave(gameId: String): Boolean {
+        return runCatching { storage.getDosSaveFile(gameId).delete() }.getOrDefault(false)
+    }
 
     @JavascriptInterface
     fun stopActiveGame() {

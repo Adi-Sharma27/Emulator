@@ -361,11 +361,11 @@ function loadState() {
   } else {
     document.getElementById("envSubtitle").textContent = "Browser Preview Mode";
     state.runtimes = [
-      { id: "dosbox", name: "DOS Core (DOSBox-X / Staging)", category: "MS-DOS", description: "Install ARM64 DOSBox pack inside APK Cores tab.", installed: false, version: "preview", sizeBytes: 0 },
-      { id: "wine", name: "Windows Core (Wine / Proton ARM64EC)", category: "Windows", description: "Install Wine/Proton rootfs pack inside APK Cores tab.", installed: false, version: "preview", sizeBytes: 0 },
-      { id: "translator", name: "CPU Translator (Box64 / FEX-Emu)", category: "Translation", description: "Install Box64/FEX-Emu binary pack inside APK Cores tab.", installed: false, version: "preview", sizeBytes: 0 },
-      { id: "graphics", name: "Graphics Wrapper (DXVK / VKD3D)", category: "Graphics", description: "DirectX-to-Vulkan DLL pack.", installed: false, version: "preview", sizeBytes: 0 },
-      { id: "gpu", name: "GPU Driver (Turnip / Vortek ICD)", category: "Vulkan", description: "Mobile Vulkan ICD pack.", installed: false, version: "preview", sizeBytes: 0 }
+      { id: "dosbox", name: "DOS Core (js-dos v8 Offline)", category: "MS-DOS", description: "Bundled directly in the APK build for offline MS-DOS games and saves.", installed: true, version: "8.5.4 (bundled in CI)", sizeBytes: 0 },
+      { id: "wine", name: "Windows Core (Wine / Proton ARM64EC)", category: "Windows", description: "Not bundled. Android 15 W^X blocks running imported native Linux binaries from writable app data.", installed: false, version: "not installed", sizeBytes: 0 },
+      { id: "translator", name: "CPU Translator (Box64 / FEX-Emu)", category: "Translation", description: "Required only alongside Wine; not executable via runtime import on Android 15.", installed: false, version: "not installed", sizeBytes: 0 },
+      { id: "graphics", name: "Graphics Wrapper (DXVK / VKD3D / WineD3D)", category: "Graphics", description: "DirectX-to-Vulkan translation DLLs used inside native Windows containers.", installed: false, version: "not installed", sizeBytes: 0 },
+      { id: "gpu", name: "GPU Driver (Turnip / Vortek ICD)", category: "Vulkan", description: "Turnip is Adreno-only; Mali GPUs (e.g., Dimensity 8020) require Vortek inside a native container app.", installed: false, version: "not installed", sizeBytes: 0 }
     ];
   }
   applyVisualPrefs();
@@ -512,18 +512,20 @@ function render() {
             <strong>${esc(r.name)}</strong>
             <small>${esc(r.description)}</small>
           </div>
-          <span class="badge ${r.installed ? 'ok' : 'warn'}">${r.installed ? 'INSTALLED' : 'MISSING PACK'}</span>
+          <span class="badge ${r.installed ? 'ok' : 'warn'}">${r.id === 'dosbox' && r.installed ? 'BUILT-IN' : (r.installed ? 'INSTALLED' : 'MISSING PACK')}</span>
         </div>
         <div class="row" style="padding-bottom:0;">
           <small>${esc(r.category)} · Version: ${esc(r.version)} · Size: ${fmtBytes(r.sizeBytes)}</small>
-          <button class="icon-btn primary" onclick="importRuntime('${esc(r.id)}')">Import Pack</button>
+          ${r.id === 'dosbox' && r.installed
+            ? `<button class="icon-btn" disabled style="opacity:0.7;">Offline Ready</button>`
+            : `<button class="icon-btn primary" onclick="importRuntime('${esc(r.id)}')">Import Pack</button>`}
         </div>
       </div>`).join("");
     main.innerHTML = `
       <div class="section">
-        <h3>Native Runtime Packs (Honest Status)</h3>
+        <h3>Runtime Engines (Honest Status)</h3>
         <div style="font-size:12px;color:var(--muted);line-height:1.45;">
-          This APK ships with the full Android frontend, native <code>.rar</code>/<code>.zip</code>/<code>.7z</code>/<code>.tar</code> extractor, PE/DOS scanner, SAF storage manager, and Wine/DOSBox container launcher. To execute heavy Windows 3D games (e.g., DirectX 8/9/11) or DOS titles natively on ARM64, import real ARM64 binary runtime packs below.
+          Classic MS-DOS <code>.rar</code>/<code>.zip</code>/<code>.7z</code>/<code>.tar</code>/<code>.jsdos</code> games run <strong>completely offline</strong> using the built-in <strong>js-dos v8</strong> WebAssembly engine with saves stored on device disk. Heavy 3D Windows titles (DirectX 8/9/11/12) still require a dedicated native container app (such as Winlator), because Android 15 W^X prevents executing imported Linux binaries from writable app data.
         </div>
       </div>` + cards;
     return;
@@ -648,8 +650,13 @@ function openGameModal(id) {
     <div class="row"><label>CPU Cycles Preset</label>
       <select id="gmCycles">${["balanced","max","turbo","compatible"].map(c=>`<option value="${c}" ${g.cyclesPreset===c?'selected':''}>${c}</option>`).join("")}</select>
     </div>
-    <div style="display:flex;gap:8px;justify-content:space-between;margin-top:14px;">
-      <button class="icon-btn" style="border-color:var(--err);color:#fecdd3;" onclick="deleteGame('${esc(g.id)}')">Delete Game</button>
+    <div style="display:flex;gap:8px;justify-content:space-between;margin-top:14px;flex-wrap:wrap;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="icon-btn" style="border-color:var(--err);color:#fecdd3;" onclick="deleteGame('${esc(g.id)}')">Delete Game</button>
+        ${g.coreType === 'dos' && isNative && window.AndroidBridge.hasDosSave && window.AndroidBridge.hasDosSave(g.id)
+          ? `<button class="icon-btn" onclick="resetDosSave('${esc(g.id)}')">Reset Save</button>`
+          : ``}
+      </div>
       <div style="display:flex;gap:8px;">
         <button class="icon-btn" onclick="document.getElementById('gameModal').classList.remove('open')">Cancel</button>
         <button class="icon-btn primary" onclick="saveGameEdits('${esc(g.id)}')">Save</button>
@@ -679,6 +686,14 @@ function deleteGame(id) {
   toast("Game & extracted files removed.");
 }
 
+function resetDosSave(id) {
+  if (isNative && window.AndroidBridge.deleteDosSave) {
+    const ok = window.AndroidBridge.deleteDosSave(id);
+    toast(ok ? "Offline DOS save cleared." : "No save file to clear.");
+    openGameModal(id);
+  }
+}
+
 function launchGame(id, mode) {
   const g = state.games.find(x => x.id === id);
   if (!g) return;
@@ -686,20 +701,29 @@ function launchGame(id, mode) {
   state.activeAspect = g.aspectOverride === "global" ? state.settings.aspectRatio : g.aspectOverride;
   state.activeProfile = g.controllerProfile || "arcade";
 
-  document.getElementById("hudTitle").textContent = g.title + (mode === "setup" ? " (Setup)" : "");
-  document.getElementById("stageCoreLabel").textContent = `${g.coreType.toUpperCase()} · ${g.graphicsWrapper.toUpperCase()} · ${g.gpuDriver.toUpperCase()}`;
-  document.getElementById("stageLog").textContent = "";
-  applyStageAspect();
-  renderVirtualPad(state.activeProfile);
-  document.getElementById("player").classList.add("open");
-
   if (isNative) {
     const res = JSON.parse(window.AndroidBridge.launchGame(id, mode));
+    if (res.started && res.mode === "embedded_dos") {
+      // MainActivity navigates WebView straight to offline dos-player.html
+      return;
+    }
+    document.getElementById("hudTitle").textContent = g.title + (mode === "setup" ? " (Setup)" : "");
+    document.getElementById("stageCoreLabel").textContent = `${g.coreType.toUpperCase()} · ${g.graphicsWrapper.toUpperCase()} · ${g.gpuDriver.toUpperCase()}`;
+    document.getElementById("stageLog").textContent = "";
+    applyStageAspect();
+    renderVirtualPad(state.activeProfile);
+    document.getElementById("player").classList.add("open");
     if (!res.started && res.reason === "missing_runtime") {
       appendLog(`\n--- Action Required ---\nMissing pack(s): ${res.missingPacks}\nConfig saved to: ${res.configPath}`);
     }
   } else {
-    appendLog("[PREVIEW] Build & install Android APK to execute native container pipeline.");
+    document.getElementById("hudTitle").textContent = g.title + (mode === "setup" ? " (Setup)" : "");
+    document.getElementById("stageCoreLabel").textContent = `${g.coreType.toUpperCase()} · ${g.graphicsWrapper.toUpperCase()} · ${g.gpuDriver.toUpperCase()}`;
+    document.getElementById("stageLog").textContent = "";
+    applyStageAspect();
+    renderVirtualPad(state.activeProfile);
+    document.getElementById("player").classList.add("open");
+    appendLog("[PREVIEW] Build & install Android APK to launch DOS games offline via js-dos v8.");
   }
 }
 

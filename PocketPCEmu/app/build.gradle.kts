@@ -42,6 +42,10 @@ android {
         jvmTarget = "17"
     }
 
+    androidResources {
+        noCompress += listOf("wasm", "jsdos")
+    }
+
     packaging {
         resources {
             excludes += setOf(
