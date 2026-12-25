@@ -59,9 +59,12 @@ object ArchiveInstaller {
                 )
             }
 
+            var scanName = displayName
             if (lowerName.endsWith(".jsdos")) {
                 onProgress("Importing JS-DOS bundle", displayName)
-                val dest = File(gameDir, displayName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                val safeFileName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                scanName = safeFileName
+                val dest = File(gameDir, safeFileName)
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(dest).use { out -> input.copyTo(out, 64 * 1024) }
                 } ?: throw IOException("Cannot open content URI stream for $displayName")
@@ -111,7 +114,7 @@ object ArchiveInstaller {
             }
 
             onProgress("Scanning game files", "Detecting executables...")
-            val scan = GameScanner.scan(gameDir, displayName)
+            val scan = GameScanner.scan(gameDir, scanName)
             val totalSize = gameDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             if (totalSize == 0L) {
                 throw IOException("Archive extracted 0 bytes (empty or password-protected).")
@@ -149,6 +152,7 @@ object ArchiveInstaller {
             val buf = ByteArray(64 * 1024)
             while (true) {
                 val entry = zis.nextEntry ?: break
+                if (entry.name.isNullOrBlank()) { zis.closeEntry(); continue }
                 val outFile = safeResolve(destDir, canonicalRoot, entry.name)
                 if (entry.isDirectory) {
                     outFile.mkdirs()
@@ -180,7 +184,9 @@ object ArchiveInstaller {
         Archive(rarFile).use { archive ->
             while (true) {
                 val fh = archive.nextFileHeader() ?: break
-                val cleanName = fh.fileName.replace('\\', '/')
+                val rawName = fh.fileName
+                if (rawName.isNullOrBlank()) continue
+                val cleanName = rawName.replace('\\', '/')
                 val outFile = safeResolve(destDir, canonicalRoot, cleanName)
                 if (fh.isDirectory) {
                     outFile.mkdirs()
@@ -209,6 +215,7 @@ object ArchiveInstaller {
         SevenZFile.builder().setFile(sevenZFile).get().use { sz ->
             while (true) {
                 val entry = sz.nextEntry ?: break
+                if (entry.name.isNullOrBlank()) continue
                 val outFile = safeResolve(destDir, canonicalRoot, entry.name)
                 if (entry.isDirectory) {
                     outFile.mkdirs()
@@ -248,6 +255,7 @@ object ArchiveInstaller {
         TarArchiveInputStream(compressed).use { tis ->
             while (true) {
                 val entry = tis.nextEntry ?: break
+                if (entry.name.isNullOrBlank()) continue
                 val outFile = safeResolve(destDir, canonicalRoot, entry.name)
                 if (entry.isDirectory) {
                     outFile.mkdirs()

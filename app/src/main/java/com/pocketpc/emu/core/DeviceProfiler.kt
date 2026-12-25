@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.StatFs
+import java.util.Locale
 import com.pocketpc.emu.model.DeviceGpuProfile
 
 object DeviceProfiler {
@@ -59,9 +60,9 @@ object DeviceProfiler {
 
     fun formatBytes(bytes: Long): String {
         return when {
-            bytes >= 1_073_741_824L -> String.format("%.1f GB", bytes / 1_073_741_824.0)
-            bytes >= 1_048_576L -> String.format("%.1f MB", bytes / 1_048_576.0)
-            bytes >= 1024L -> String.format("%.1f KB", bytes / 1024.0)
+            bytes >= 1_073_741_824L -> String.format(Locale.US, "%.1f GB", bytes / 1_073_741_824.0)
+            bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+            bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
             else -> "$bytes B"
         }
     }

@@ -63,7 +63,7 @@ class DosPlayerActivity : AppCompatActivity() {
                     }
                 }
                 val resp = assetLoader.shouldInterceptRequest(url)
-                if (resp != null && url.path?.endsWith(".wasm") == true) {
+                if (resp != null && resp.data != null && url.path?.endsWith(".wasm") == true) {
                     return WebResourceResponse("application/wasm", null, resp.data)
                 }
                 return resp
@@ -75,8 +75,6 @@ class DosPlayerActivity : AppCompatActivity() {
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
-            allowFileAccessFromFileURLs = false
-            allowUniversalAccessFromFileURLs = false
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
 
