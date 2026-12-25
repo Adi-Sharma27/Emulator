@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<title>PocketPC Emu</title>
+<style>
+  :root {
+    --bg-a: #06142c;
+    --bg-b: #0b2a58;
+    --bg-c: #103b77;
+    --panel: rgba(8, 25, 56, 0.78);
+    --panel-strong: rgba(5, 17, 40, 0.92);
+    --border: rgba(125, 211, 252, 0.22);
+    --border-hi: rgba(56, 189, 248, 0.65);
+    --cyan: #38bdf8;
+    --cyan-soft: #bae6fd;
+    --text: #f0f7ff;
+    --muted: #93b4d8;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #fb7185;
+    --radius: 14px;
+    --ctrl-opacity: 0.82;
+    --ctrl-scale: 1;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background:
+      linear-gradient(125deg, rgba(56,189,248,0.06) 0%, transparent 45%),
+      repeating-linear-gradient(135deg, rgba(255,255,255,0.015) 0 2px, transparent 2px 26px),
+      linear-gradient(160deg, var(--bg-a) 0%, var(--bg-b) 55%, var(--bg-c) 100%);
+  }
+  .app { display: flex; flex-direction: column; height: 100%; width: 100%; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px; background: rgba(4, 15, 34, 0.72);
+    border-bottom: 1px solid var(--border); backdrop-filter: blur(10px);
+  }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; letter-spacing: 0.4px; font-size: 16px; }
+  .brand-badge {
+    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+    background: linear-gradient(135deg, #0284c7, #38bdf8); color: #041326; font-weight: 900; font-size: 13px;
+  }
+  .pill {
+    font-size: 11px; padding: 4px 10px; border-radius: 999px;
+    background: rgba(56,189,248,0.14); border: 1px solid var(--border); color: var(--cyan-soft);
+    white-space: nowrap;
+  }
+  .header-right { display: flex; align-items: center; gap: 6px; }
+  .icon-btn {
+    background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: var(--text);
+    border-radius: 9px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .icon-btn.primary {
+    background: linear-gradient(135deg, #0284c7, #38bdf8); color: #03152a; border-color: transparent;
+  }
+  nav {
+    display: flex; gap: 6px; padding: 8px 14px 6px; border-bottom: 1px solid rgba(125,211,252,0.12);
+    overflow-x: auto;
+  }
+  nav button {
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 10px; cursor: pointer;
+    white-space: nowrap;
+  }
+  nav button.active {
+    color: var(--text); background: rgba(56,189,248,0.18); border-color: var(--border-hi);
+  }
+  main { flex: 1; overflow-y: auto; padding: 12px 14px 24px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .search {
+    flex: 1; min-width: 150px; background: rgba(3,14,32,0.65); border: 1px solid var(--border);
+    color: var(--text); padding: 8px 12px; border-radius: 10px; font-size: 13px;
+  }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted); padding: 6px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+  .seg button.active { background: rgba(56,189,248,0.25); color: var(--text); }
+  .games-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; }
+  .games-grid.compact { grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 8px; }
+  .games-grid.list { grid-template-columns: 1fr; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 11px; display: flex; flex-direction: column; gap: 8px; position: relative;
+  }
+  .games-grid.list .card { flex-direction: row; align-items: center; justify-content: space-between; }
+  .cover {
+    aspect-ratio: 16 / 9; width: 100%; border-radius: 9px; padding: 9px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    background: linear-gradient(135deg, #0c356d, #061838); border: 1px solid rgba(125,211,252,0.18);
+  }
+  .games-grid.list .cover { width: 112px; flex-shrink: 0; }
+  .card-title { font-weight: 700; font-size: 14px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-sub { font-size: 11px; color: var(--muted); }
+  .badges { display: flex; flex-wrap: wrap; gap: 4px; }
+  .badge {
+    font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px;
+    background: rgba(56,189,248,0.16); color: var(--cyan-soft); border: 1px solid rgba(56,189,248,0.28);
+  }
+  .badge.ok { background: rgba(52,211,153,0.16); color: #a7f3d0; border-color: rgba(52,211,153,0.35); }
+  .badge.warn { background: rgba(251,191,36,0.16); color: #fde68a; border-color: rgba(251,191,36,0.35); }
+  .badge.err { background: rgba(251,113,133,0.16); color: #fecdd3; border-color: rgba(251,113,133,0.35); }
+  .card-actions { display: flex; gap: 6px; margin-top: auto; }
+  .card-actions button {
+    flex: 1; font-size: 11px; padding: 6px 8px; border-radius: 8px;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text); font-weight: 600; cursor: pointer;
+  }
+  .card-actions button.play { background: rgba(56,189,248,0.25); border-color: var(--border-hi); }
+  .section {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 13px; margin-bottom: 11px;
+  }
+  .section h3 { margin: 0 0 8px; font-size: 14px; color: var(--cyan-soft); }
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 7px 0; border-bottom: 1px solid rgba(125,211,252,0.09); flex-wrap: wrap;
+  }
+  .row:last-child { border-bottom: 0; }
+  .row label { font-size: 13px; }
+  .row small { display: block; color: var(--muted); font-size: 11px; }
+  select, input[type="range"] {
+    background: rgba(4,16,38,0.85); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 9px; font-size: 12px;
+  }
+  .bar { height: 7px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; margin-top: 6px; }
+  .bar > div { height: 100%; background: linear-gradient(90deg, #0284c7, #38bdf8); transition: width .2s; }
+  .empty {
+    text-align: center; padding: 36px 18px; border: 1px dashed var(--border); border-radius: var(--radius);
+    background: rgba(6,20,46,0.45);
+  }
+  .empty h3 { margin: 0 0 6px; }
+  .empty p { margin: 0 0 14px; color: var(--muted); font-size: 13px; max-width: 420px; margin-inline: auto; }
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(2, 8, 20, 0.78); backdrop-filter: blur(6px);
+    display: none; align-items: center; justify-content: center; padding: 14px; z-index: 40;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: 100%; max-width: 460px; max-height: 90vh; overflow-y: auto;
+    background: var(--panel-strong); border: 1px solid var(--border-hi); border-radius: 16px; padding: 16px;
+  }
+  .modal h3 { margin: 0 0 8px; font-size: 16px; }
+  .player {
+    position: fixed; inset: 0; background: #000; z-index: 50; display: none; flex-direction: column;
+  }
+  .player.open { display: flex; }
+  .player-stage-wrap {
+    flex: 1; display: grid; place-items: center; position: relative; overflow: hidden; background: #020813;
+  }
+  .player-stage {
+    background: #061224; border: 1px solid rgba(56,189,248,0.28);
+    display: flex; flex-direction: column; overflow: hidden; max-width: 100%; max-height: 100%;
+    width: 100%; aspect-ratio: 16 / 9;
+  }
+  .player-stage.ar-4-3 { aspect-ratio: 4 / 3; width: auto; height: 100%; }
+  .player-stage.ar-3-2 { aspect-ratio: 3 / 2; width: auto; height: 100%; }
+  .player-stage.ar-16-10 { aspect-ratio: 16 / 10; }
+  .player-stage.ar-original { aspect-ratio: 4 / 3; width: auto; height: 92%; }
+  .player-stage.ar-stretch { width: 100%; height: 100%; aspect-ratio: auto; border: 0; }
+  .stage-log {
+    flex: 1; padding: 10px 12px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px; line-height: 1.45; color: #bae6fd; white-space: pre-wrap; user-select: text;
+  }
+  .player-hud {
+    position: absolute; top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between;
+    pointer-events: none; z-index: 6; gap: 6px;
+  }
+  .player-hud > * { pointer-events: auto; }
+  .hud-pill {
+    background: rgba(3, 12, 28, 0.78); border: 1px solid var(--border); border-radius: 999px;
+    padding: 4px 10px; font-size: 11px; color: var(--cyan-soft); cursor: pointer;
+  }
+  .vpad {
+    position: absolute; inset: 0; pointer-events: none; opacity: var(--ctrl-opacity);
+    z-index: 5; padding: 14px; display: flex; align-items: flex-end; justify-content: space-between;
+  }
+  .vpad.hidden { display: none; }
+  .pad-cluster {
+    pointer-events: auto; transform: scale(var(--ctrl-scale)); transform-origin: bottom center;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .dpad {
+    display: grid; grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(3, 42px); gap: 3px;
+  }
+  .btn-pad {
+    background: rgba(15, 45, 92, 0.55); border: 1px solid rgba(125,211,252,0.5);
+    color: #fff; font-weight: 700; font-size: 12px; border-radius: 12px;
+    display: grid; place-items: center; touch-action: none; min-width: 46px; min-height: 46px;
+  }
+  .btn-pad.circle { border-radius: 50%; width: 48px; height: 48px; }
+  .btn-pad.wide { padding: 0 14px; border-radius: 10px; height: 42px; }
+  .btn-pad.active { background: rgba(56,189,248,0.65); color: #041428; }
+  .face-grid { display: grid; grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(3, 48px); gap: 2px; }
+  .toast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: rgba(6, 22, 48, 0.96); border: 1px solid var(--border-hi); color: var(--text);
+    padding: 9px 16px; border-radius: 999px; font-size: 12px; z-index: 80; display: none;
+  }
+  .toast.show { display: block; }
+  .kbd-drawer {
+    position: fixed; left: 0; right: 0; bottom: 0; background: rgba(4, 14, 30, 0.96);
+    border-top: 1px solid var(--border-hi); padding: 8px; z-index: 60; display: none;
+    grid-template-columns: repeat(10, 1fr); gap: 4px;
+  }
+  .kbd-drawer.open { display: grid; }
+  .kbd-drawer button {
+    padding: 9px 2px; font-size: 11px; border-radius: 6px; border: 1px solid var(--border);
+    background: rgba(255,255,255,0.08); color: #fff; font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="brand-badge">PC</div>
+      <div>
+        <div>PocketPC Emu</div>
+        <div style="font-size:10px;color:var(--muted);font-weight:500;" id="envSubtitle">Native Android Edition</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <span class="pill" id="storagePill">Storage: --</span>
+      <button class="icon-btn primary" onclick="onAddGameClick()">+ Add Game</button>
+    </div>
+  </header>
+
+  <nav>
+    <button data-tab="recent" class="active" onclick="switchTab('recent')">Recent</button>
+    <button data-tab="games" onclick="switchTab('games')">Games</button>
+    <button data-tab="cores" onclick="switchTab('cores')">Cores</button>
+    <button data-tab="settings" onclick="switchTab('settings')">Settings</button>
+  </nav>
+
+  <main id="main"></main>
+</div>
+
+<div class="modal-bg" id="installModal">
+  <div class="modal">
+    <h3>Installing PC Game Archive</h3>
+    <div id="installDetail" style="font-size:12px;color:var(--muted);margin-bottom:6px;">Preparing stream...</div>
+    <div class="bar"><div id="installBar" style="width:4%"></div></div>
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--cyan-soft);margin-top:6px;">
+      <span id="installPct">4%</span>
+      <span id="installStats">0 files · 0 MB</span>
+    </div>
+    <div style="display:flex;justify-content:flex-end;margin-top:14px;">
+      <button class="icon-btn" onclick="cancelInstall()">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="gameModal">
+  <div class="modal" id="gameModalBody"></div>
+</div>
+
+<div class="player" id="player">
+  <div class="player-stage-wrap">
+    <div class="player-hud">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <span class="hud-pill" id="hudTitle">Game</span>
+        <span class="hud-pill" id="hudAspect" onclick="cycleActiveAspect()">16:9</span>
+        <span class="hud-pill" id="hudProfile" onclick="cycleActiveProfile()">AUTO</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <span class="hud-pill" onclick="toggleKbd()">&#9000;</span>
+        <span class="hud-pill" onclick="togglePad()">Pad</span>
+        <span class="hud-pill" style="border-color:rgba(251,113,133,.6);color:#fecdd3;" onclick="closePlayer()">Exit</span>
+      </div>
+    </div>
+
+    <div class="player-stage" id="playerStage">
+      <div style="padding:36px 12px 6px;border-bottom:1px solid rgba(56,189,248,0.18);display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);">
+        <span id="stageCoreLabel">Container Ready</span>
+        <span id="stageLastInput">Input: idle</span>
+      </div>
+      <div class="stage-log" id="stageLog"></div>
+    </div>
+
+    <div class="vpad" id="vpad"></div>
+  </div>
+</div>
+
+<div class="kbd-drawer" id="kbdDrawer"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const isNative = Boolean(window.AndroidBridge);
+const ASPECTS = ["16:9", "4:3", "3:2", "16:10", "original", "stretch"];
+const PROFILES = ["arcade", "fps", "racing", "strategy", "fighting", "keyboard"];
+
+let state = {
+  tab: "recent",
+  search: "",
+  settings: {
+    storageTier: "internal",
+    safTreeUri: "",
+    libraryLayout: "grid",
+    aspectRatio: "16:9",
+    scaleFilter: "pixelated",
+    controllerOpacity: 82,
+    controllerScale: 100,
+    controllerVisible: true,
+    haptics: true,
+    autoAdapt: true,
+    defaultDosCore: "dosbox-x",
+    defaultWinCore: "proton-arm64ec",
+    defaultTranslator: "box64",
+    defaultWrapper: "dxvk",
+    defaultGpuDriver: "turnip",
+    cyclesPreset: "balanced",
+    showPerfHud: true,
+    keepScreenOn: true,
+    orientation: "auto",
+    safeTempLimitMb: 2048
+  },
+  games: [],
+  storage: {
+    internalTotalBytes: 0, internalFreeBytes: 0,
+    externalAvailable: false, externalTotalBytes: 0, externalFreeBytes: 0,
+    libraryBytes: 0, savesBytes: 0, runtimesBytes: 0, tempCacheBytes: 0, safTreeUri: ""
+  },
+  runtimes: [],
+  device: { manufacturer: "Browser", model: "Preview", androidVersion: "-", abis: "N/A" },
+  activeGame: null,
+  activeAspect: "16:9",
+  activeProfile: "arcade"
+};
+
+function fmtBytes(b) {
+  if (!b || b <= 0) return "0 MB";
+  const units = ["B","KB","MB","GB","TB"];
+  let i = 0, v = b;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(i >= 2 ? 1 : 0)} ${units[i]}`;
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+window.__onToast = toast;
+
+function loadState() {
+  if (isNative) {
+    const boot = JSON.parse(window.AndroidBridge.getBootstrapState());
+    state.settings = { ...state.settings, ...(boot.settings || {}) };
+    state.games = boot.games || [];
+    state.storage = boot.storage || state.storage;
+    state.runtimes = boot.runtimes || [];
+    state.device = boot.device || state.device;
+    document.getElementById("envSubtitle").textContent = `${state.device.model} · Android ${state.device.androidVersion}`;
+  } else {
+    document.getElementById("envSubtitle").textContent = "Browser Preview Mode";
+    state.runtimes = [
+      { id: "dosbox", name: "DOS Core (DOSBox-X / Staging)", category: "MS-DOS", description: "Install ARM64 DOSBox pack inside APK Cores tab.", installed: false, version: "preview", sizeBytes: 0 },
+      { id: "wine", name: "Windows Core (Wine / Proton ARM64EC)", category: "Windows", description: "Install Wine/Proton rootfs pack inside APK Cores tab.", installed: false, version: "preview", sizeBytes: 0 },
+      { id: "translator", name: "CPU Translator (Box64 / FEX-Emu)", category: "Translation", description: "Install Box64/FEX-Emu binary pack inside APK Cores tab.", installed: false, version: "preview", sizeBytes: 0 },
+      { id: "graphics", name: "Graphics Wrapper (DXVK / VKD3D)", category: "Graphics", description: "DirectX-to-Vulkan DLL pack.", installed: false, version: "preview", sizeBytes: 0 },
+      { id: "gpu", name: "GPU Driver (Turnip / Vortek ICD)", category: "Vulkan", description: "Mobile Vulkan ICD pack.", installed: false, version: "preview", sizeBytes: 0 }
+    ];
+  }
+  applyVisualPrefs();
+  updateStoragePill();
+  render();
+}
+
+function applyVisualPrefs() {
+  document.documentElement.style.setProperty("--ctrl-opacity", (state.settings.controllerOpacity || 82) / 100);
+  document.documentElement.style.setProperty("--ctrl-scale", (state.settings.controllerScale || 100) / 100);
+}
+
+function saveSettings() {
+  applyVisualPrefs();
+  if (isNative) window.AndroidBridge.saveSettings(JSON.stringify(state.settings));
+}
+
+function updateStoragePill() {
+  const pill = document.getElementById("storagePill");
+  if (isNative && state.storage.internalTotalBytes > 0) {
+    pill.textContent = `Free ${fmtBytes(state.storage.internalFreeBytes)} · Lib ${fmtBytes(state.storage.libraryBytes)}`;
+  } else {
+    pill.textContent = `Preview · AR ${state.settings.aspectRatio}`;
+  }
+}
+
+function switchTab(t) {
+  state.tab = t;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+  render();
+}
+
+function onAddGameClick() {
+  if (isNative) {
+    window.AndroidBridge.pickGameArchive();
+  } else {
+    toast("Build & install the Android APK to import real .rar / .zip / .7z / .iso / .exe archives.");
+  }
+}
+
+function cancelInstall() {
+  if (isNative) window.AndroidBridge.cancelInstall();
+  document.getElementById("installModal").classList.remove("open");
+}
+
+window.__onInstallProgress = (p) => {
+  document.getElementById("installModal").classList.add("open");
+  document.getElementById("installDetail").textContent = `[${p.phase}] ${p.detail}`;
+  document.getElementById("installBar").style.width = `${p.percent}%`;
+  document.getElementById("installPct").textContent = `${p.percent}%`;
+  document.getElementById("installStats").textContent = `${p.files} files · ${fmtBytes(p.bytes)}`;
+};
+
+window.__onInstallComplete = (entry) => {
+  document.getElementById("installModal").classList.remove("open");
+  refreshLibraryAndStorage();
+  toast(`Installed "${entry.title}" (${entry.controllerProfile.toUpperCase()} layout)`);
+  switchTab("games");
+};
+
+window.__onInstallError = (msg) => {
+  document.getElementById("installModal").classList.remove("open");
+  toast(`Install failed: ${msg}`);
+};
+
+window.__onLibraryChanged = () => refreshLibraryAndStorage();
+window.__onStorageUpdated = (s) => { state.storage = s; updateStoragePill(); render(); };
+window.__onRuntimesUpdated = () => {
+  if (isNative) state.runtimes = JSON.parse(window.AndroidBridge.getRuntimeStatuses());
+  render();
+};
+
+function refreshLibraryAndStorage() {
+  if (isNative) {
+    state.games = JSON.parse(window.AndroidBridge.getLibrary());
+    state.storage = JSON.parse(window.AndroidBridge.getStorageStats());
+    updateStoragePill();
+  }
+  render();
+}
+
+function esc(s) {
+  return String(s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+function renderGameCard(g) {
+  const coreTag = g.coreType === "windows" ? "WIN" : "DOS";
+  const aspectTag = g.aspectOverride === "global" ? state.settings.aspectRatio : g.aspectOverride;
+  return `
+    <div class="card">
+      <div class="cover" onclick="launchGame('${esc(g.id)}','play')">
+        <div class="badges">
+          <span class="badge">${coreTag}</span>
+          <span class="badge ok">${esc(g.controllerProfile.toUpperCase())}</span>
+          <span class="badge">${esc(aspectTag)}</span>
+        </div>
+        <div style="font-size:11px;color:#dbeafe;opacity:.85;">${esc(g.exeType)} · ${fmtBytes(g.sizeBytes)}</div>
+      </div>
+      <div style="min-width:0;flex:1;">
+        <div class="card-title">${esc(g.title)}</div>
+        <div class="card-sub">${esc(g.mainExe || "No EXE detected")} · ${esc(g.graphicsWrapper.toUpperCase())}</div>
+      </div>
+      <div class="card-actions">
+        <button class="play" onclick="launchGame('${esc(g.id)}','play')">Play</button>
+        ${g.setupExe ? `<button onclick="launchGame('${esc(g.id)}','setup')">Setup</button>` : ``}
+        <button onclick="openGameModal('${esc(g.id)}')">Edit</button>
+      </div>
+    </div>`;
+}
+
+function render() {
+  const main = document.getElementById("main");
+  if (state.tab === "recent" || state.tab === "games") {
+    const q = state.search.toLowerCase();
+    let list = state.games.filter(g => !q || g.title.toLowerCase().includes(q) || g.exeType.toLowerCase().includes(q));
+    if (state.tab === "recent") {
+      list = [...list].sort((a,b) => (b.lastPlayedAt || b.addedAt) - (a.lastPlayedAt || a.addedAt)).slice(0, 8);
+    }
+    const toolbar = `
+      <div class="toolbar">
+        <input class="search" placeholder="Search library..." value="${esc(state.search)}" oninput="state.search=this.value;render();" />
+        <div class="seg">
+          ${["grid","compact","list"].map(m => `<button class="${state.settings.libraryLayout===m?'active':''}" onclick="state.settings.libraryLayout='${m}';saveSettings();render();">${m}</button>`).join("")}
+        </div>
+      </div>`;
+    if (!list.length) {
+      main.innerHTML = toolbar + `
+        <div class="empty">
+          <h3>${state.tab === "recent" ? "No Recent Games" : "Library Is Empty"}</h3>
+          <p>Tap <strong>+ Add Game</strong> to import a <code>.rar</code>, <code>.zip</code>, <code>.7z</code>, <code>.tar.xz</code>, <code>.jsdos</code>, <code>.iso</code>, or <code>.exe</code>. PocketPC Emu extracts natively, checks PE/DOS headers, detects Setup utilities, and auto-adapts the touch controller.</p>
+          <button class="icon-btn primary" onclick="onAddGameClick()">+ Add Game Archive</button>
+        </div>`;
+      return;
+    }
+    main.innerHTML = toolbar + `<div class="games-grid ${state.settings.libraryLayout}">${list.map(renderGameCard).join("")}</div>`;
+    return;
+  }
+
+  if (state.tab === "cores") {
+    const cards = state.runtimes.map(r => `
+      <div class="section">
+        <div class="row" style="padding-top:0;">
+          <div>
+            <strong>${esc(r.name)}</strong>
+            <small>${esc(r.description)}</small>
+          </div>
+          <span class="badge ${r.installed ? 'ok' : 'warn'}">${r.installed ? 'INSTALLED' : 'MISSING PACK'}</span>
+        </div>
+        <div class="row" style="padding-bottom:0;">
+          <small>${esc(r.category)} · Version: ${esc(r.version)} · Size: ${fmtBytes(r.sizeBytes)}</small>
+          <button class="icon-btn primary" onclick="importRuntime('${esc(r.id)}')">Import Pack</button>
+        </div>
+      </div>`).join("");
+    main.innerHTML = `
+      <div class="section">
+        <h3>Native Runtime Packs (Honest Status)</h3>
+        <div style="font-size:12px;color:var(--muted);line-height:1.45;">
+          This APK ships with the full Android frontend, native <code>.rar</code>/<code>.zip</code>/<code>.7z</code>/<code>.tar</code> extractor, PE/DOS scanner, SAF storage manager, and Wine/DOSBox container launcher. To execute heavy Windows 3D games (e.g., DirectX 8/9/11) or DOS titles natively on ARM64, import real ARM64 binary runtime packs below.
+        </div>
+      </div>` + cards;
+    return;
+  }
+
+  const s = state.settings;
+  const st = state.storage;
+  main.innerHTML = `
+    <div class="section">
+      <h3>Display & Aspect Ratio</h3>
+      <div class="row">
+        <label>Default Aspect Ratio<small>16:9 default with classic PC modes</small></label>
+        <select onchange="state.settings.aspectRatio=this.value;saveSettings();updateStoragePill();">
+          ${ASPECTS.map(a => `<option value="${a}" ${s.aspectRatio===a?'selected':''}>${a}</option>`).join("")}
+        </select>
+      </div>
+      <div class="row">
+        <label>Scaling Filter<small>Pixelated crispness or smooth scaling</small></label>
+        <select onchange="state.settings.scaleFilter=this.value;saveSettings();">
+          <option value="pixelated" ${s.scaleFilter==='pixelated'?'selected':''}>Pixelated</option>
+          <option value="smooth" ${s.scaleFilter==='smooth'?'selected':''}>Smooth</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>Screen Orientation</label>
+        <select onchange="state.settings.orientation=this.value;saveSettings();">
+          <option value="auto" ${s.orientation==='auto'?'selected':''}>Auto Sensor</option>
+          <option value="landscape" ${s.orientation==='landscape'?'selected':''}>Lock Landscape</option>
+          <option value="portrait" ${s.orientation==='portrait'?'selected':''}>Lock Portrait</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>Flexible Library Storage</h3>
+      <div class="row">
+        <label>Install Target Tier<small>App internal or external app storage</small></label>
+        <select onchange="state.settings.storageTier=this.value;saveSettings();">
+          <option value="internal" ${s.storageTier==='internal'?'selected':''}>Internal App Storage</option>
+          <option value="external" ${s.storageTier==='external'?'selected':''}>External App Folder</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>External Folder Link (SAF)<small>${esc(st.safTreeUri || 'Not linked')}</small></label>
+        <button class="icon-btn" onclick="isNative?AndroidBridge.pickSafFolder():toast('Available in Android APK')">Choose Folder</button>
+      </div>
+      <div class="row">
+        <label>Disk Usage<small>Library: ${fmtBytes(st.libraryBytes)} · Runtimes: ${fmtBytes(st.runtimesBytes)} · Temp: ${fmtBytes(st.tempCacheBytes)}</small></label>
+        <button class="icon-btn" onclick="clearTemp()">Clear Temp</button>
+      </div>
+      <div class="row">
+        <label>Backup Library Metadata</label>
+        <div style="display:flex;gap:6px;">
+          <button class="icon-btn" onclick="isNative?AndroidBridge.exportBackup():toast('Available in Android APK')">Export JSON</button>
+          <button class="icon-btn" onclick="isNative?AndroidBridge.importBackup():toast('Available in Android APK')">Import JSON</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>Adaptive Virtual Controller</h3>
+      <div class="row">
+        <label>Auto-Adapt Layout on Install<small>Detects FPS, Racing, Strategy, Fighting, Arcade, Keyboard</small></label>
+        <input type="checkbox" ${s.autoAdapt?'checked':''} onchange="state.settings.autoAdapt=this.checked;saveSettings();" />
+      </div>
+      <div class="row">
+        <label>Haptic Vibration Feedback</label>
+        <input type="checkbox" ${s.haptics?'checked':''} onchange="state.settings.haptics=this.checked;saveSettings();" />
+      </div>
+      <div class="row">
+        <label>Opacity (${s.controllerOpacity}%)</label>
+        <input type="range" min="25" max="100" value="${s.controllerOpacity}" oninput="state.settings.controllerOpacity=+this.value;saveSettings();render();" />
+      </div>
+      <div class="row">
+        <label>Scale (${s.controllerScale}%)</label>
+        <input type="range" min="75" max="130" value="${s.controllerScale}" oninput="state.settings.controllerScale=+this.value;saveSettings();render();" />
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>Default Core Preferences</h3>
+      <div class="row"><label>DOS Core</label><select onchange="state.settings.defaultDosCore=this.value;saveSettings();"><option value="dosbox-x" ${s.defaultDosCore==='dosbox-x'?'selected':''}>DOSBox-X</option><option value="dosbox-staging" ${s.defaultDosCore==='dosbox-staging'?'selected':''}>DOSBox Staging</option></select></div>
+      <div class="row"><label>Windows Core</label><select onchange="state.settings.defaultWinCore=this.value;saveSettings();"><option value="proton-arm64ec" ${s.defaultWinCore==='proton-arm64ec'?'selected':''}>Proton ARM64EC</option><option value="wine-x86_64" ${s.defaultWinCore==='wine-x86_64'?'selected':''}>Wine x86_64</option></select></div>
+      <div class="row"><label>CPU Translator</label><select onchange="state.settings.defaultTranslator=this.value;saveSettings();"><option value="box64" ${s.defaultTranslator==='box64'?'selected':''}>Box64</option><option value="fex-emu" ${s.defaultTranslator==='fex-emu'?'selected':''}>FEX-Emu</option></select></div>
+      <div class="row"><label>Graphics Wrapper</label><select onchange="state.settings.defaultWrapper=this.value;saveSettings();"><option value="dxvk" ${s.defaultWrapper==='dxvk'?'selected':''}>DXVK</option><option value="vkd3d" ${s.defaultWrapper==='vkd3d'?'selected':''}>VKD3D-Proton</option><option value="wined3d" ${s.defaultWrapper==='wined3d'?'selected':''}>WineD3D</option><option value="cnc-ddraw" ${s.defaultWrapper==='cnc-ddraw'?'selected':''}>CNC DDraw</option></select></div>
+      <div class="row"><label>Mobile GPU Driver</label><select onchange="state.settings.defaultGpuDriver=this.value;saveSettings();"><option value="turnip" ${s.defaultGpuDriver==='turnip'?'selected':''}>Turnip (Adreno)</option><option value="vortek" ${s.defaultGpuDriver==='vortek'?'selected':''}>Vortek</option><option value="zink" ${s.defaultGpuDriver==='zink'?'selected':''}>Zink</option><option value="virgl" ${s.defaultGpuDriver==='virgl'?'selected':''}>VirGL</option></select></div>
+    </div>`;
+}
+
+function importRuntime(packId) {
+  if (isNative) window.AndroidBridge.pickRuntimePack(packId);
+  else toast("Install the Android APK to import native ARM64 runtime packs.");
+}
+
+function clearTemp() {
+  if (!isNative) return toast("No temp cache in browser preview.");
+  const freed = window.AndroidBridge.clearTempCache();
+  state.storage = JSON.parse(window.AndroidBridge.getStorageStats());
+  updateStoragePill();
+  render();
+  toast(`Cleared ${fmtBytes(freed)} of temp extraction cache.`);
+}
+
+function openGameModal(id) {
+  const g = state.games.find(x => x.id === id);
+  if (!g) return;
+  const body = document.getElementById("gameModalBody");
+  body.innerHTML = `
+    <h3>${esc(g.title)}</h3>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:10px;">
+      ${esc(g.autoProfileReason)}<br/>Binary: <code>${esc(g.mainExe || 'none')}</code> (${esc(g.exeType)})
+    </div>
+    <div class="row"><label>Aspect Ratio Override</label>
+      <select id="gmAspect">${["global",...ASPECTS].map(a=>`<option value="${a}" ${g.aspectOverride===a?'selected':''}>${a}</option>`).join("")}</select>
+    </div>
+    <div class="row"><label>Controller Layout</label>
+      <select id="gmProfile">${PROFILES.map(p=>`<option value="${p}" ${g.controllerProfile===p?'selected':''}>${p}</option>`).join("")}</select>
+    </div>
+    <div class="row"><label>Graphics Wrapper</label>
+      <select id="gmWrapper">${["dosbox","dxvk","vkd3d","wined3d","cnc-ddraw"].map(w=>`<option value="${w}" ${g.graphicsWrapper===w?'selected':''}>${w}</option>`).join("")}</select>
+    </div>
+    <div class="row"><label>CPU Cycles Preset</label>
+      <select id="gmCycles">${["balanced","max","turbo","compatible"].map(c=>`<option value="${c}" ${g.cyclesPreset===c?'selected':''}>${c}</option>`).join("")}</select>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:space-between;margin-top:14px;">
+      <button class="icon-btn" style="border-color:var(--err);color:#fecdd3;" onclick="deleteGame('${esc(g.id)}')">Delete Game</button>
+      <div style="display:flex;gap:8px;">
+        <button class="icon-btn" onclick="document.getElementById('gameModal').classList.remove('open')">Cancel</button>
+        <button class="icon-btn primary" onclick="saveGameEdits('${esc(g.id)}')">Save</button>
+      </div>
+    </div>`;
+  document.getElementById("gameModal").classList.add("open");
+}
+
+function saveGameEdits(id) {
+  const g = state.games.find(x => x.id === id);
+  if (!g) return;
+  g.aspectOverride = document.getElementById("gmAspect").value;
+  g.controllerProfile = document.getElementById("gmProfile").value;
+  g.graphicsWrapper = document.getElementById("gmWrapper").value;
+  g.cyclesPreset = document.getElementById("gmCycles").value;
+  if (isNative) window.AndroidBridge.updateGame(JSON.stringify(g));
+  document.getElementById("gameModal").classList.remove("open");
+  render();
+  toast("Saved per-game configuration.");
+}
+
+function deleteGame(id) {
+  if (isNative) window.AndroidBridge.deleteGame(id, true);
+  state.games = state.games.filter(g => g.id !== id);
+  document.getElementById("gameModal").classList.remove("open");
+  refreshLibraryAndStorage();
+  toast("Game & extracted files removed.");
+}
+
+function launchGame(id, mode) {
+  const g = state.games.find(x => x.id === id);
+  if (!g) return;
+  state.activeGame = g;
+  state.activeAspect = g.aspectOverride === "global" ? state.settings.aspectRatio : g.aspectOverride;
+  state.activeProfile = g.controllerProfile || "arcade";
+
+  document.getElementById("hudTitle").textContent = g.title + (mode === "setup" ? " (Setup)" : "");
+  document.getElementById("stageCoreLabel").textContent = `${g.coreType.toUpperCase()} · ${g.graphicsWrapper.toUpperCase()} · ${g.gpuDriver.toUpperCase()}`;
+  document.getElementById("stageLog").textContent = "";
+  applyStageAspect();
+  renderVirtualPad(state.activeProfile);
+  document.getElementById("player").classList.add("open");
+
+  if (isNative) {
+    const res = JSON.parse(window.AndroidBridge.launchGame(id, mode));
+    if (!res.started && res.reason === "missing_runtime") {
+      appendLog(`\n--- Action Required ---\nMissing pack(s): ${res.missingPacks}\nConfig saved to: ${res.configPath}`);
+    }
+  } else {
+    appendLog("[PREVIEW] Build & install Android APK to execute native container pipeline.");
+  }
+}
+
+function appendLog(line) {
+  const el = document.getElementById("stageLog");
+  el.textContent += line + "\n";
+  el.scrollTop = el.scrollHeight;
+}
+window.__onRuntimeLog = appendLog;
+window.__onRuntimeExit = (ev) => appendLog(`[EXIT] code=${ev.code} (${ev.reason})`);
+
+function closePlayer() {
+  if (isNative) window.AndroidBridge.stopActiveGame();
+  document.getElementById("player").classList.remove("open");
+  document.getElementById("kbdDrawer").classList.remove("open");
+  state.activeGame = null;
+}
+
+window.__onAndroidBack = () => {
+  if (document.getElementById("player").classList.contains("open")) { closePlayer(); return true; }
+  if (document.getElementById("gameModal").classList.contains("open")) { document.getElementById("gameModal").classList.remove("open"); return true; }
+  return false;
+};
+
+function applyStageAspect() {
+  const st = document.getElementById("playerStage");
+  st.className = "player-stage ar-" + state.activeAspect.replace(":", "-");
+  document.getElementById("hudAspect").textContent = state.activeAspect;
+}
+function cycleActiveAspect() {
+  state.activeAspect = ASPECTS[(ASPECTS.indexOf(state.activeAspect) + 1) % ASPECTS.length];
+  applyStageAspect();
+}
+function cycleActiveProfile() {
+  state.activeProfile = PROFILES[(PROFILES.indexOf(state.activeProfile) + 1) % PROFILES.length];
+  renderVirtualPad(state.activeProfile);
+}
+function togglePad() { document.getElementById("vpad").classList.toggle("hidden"); }
+function toggleKbd() {
+  const k = document.getElementById("kbdDrawer");
+  if (!k.children.length) {
+    ["ESC","TAB","1","2","3","4","5","SPACE","ENTER","BKSP","Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L","CTRL","SHIFT","Z","X","C","V","B","N","M","ALT","F1"].forEach(key => {
+      const b = document.createElement("button");
+      b.textContent = key;
+      b.onclick = () => pulseInput(key);
+      k.appendChild(b);
+    });
+  }
+  k.classList.toggle("open");
+}
+
+function pulseInput(label) {
+  document.getElementById("stageLastInput").textContent = `Input: ${label}`;
+  if (state.settings.haptics && isNative) window.AndroidBridge.vibrate(14);
+}
+
+window.__onNativeGamepad = (ev) => {
+  if (ev.type === "key") {
+    document.getElementById("stageLastInput").textContent = `Gamepad: ${ev.label} ${ev.down ? "▼" : "▲"}`;
+  } else if (ev.type === "axis") {
+    document.getElementById("stageLastInput").textContent = `Stick: L(${ev.lx.toFixed(1)},${ev.ly.toFixed(1)})`;
+  }
+};
+
+function bindPadBtn(el, label) {
+  el.addEventListener("pointerdown", e => { e.preventDefault(); el.classList.add("active"); pulseInput(label); });
+  ["pointerup","pointercancel","pointerleave"].forEach(ev => el.addEventListener(ev, () => el.classList.remove("active")));
+}
+
+function renderVirtualPad(profile) {
+  document.getElementById("hudProfile").textContent = profile.toUpperCase();
+  const vpad = document.getElementById("vpad");
+  let left = "", right = "";
+
+  if (profile === "racing") {
+    left = `<div class="pad-cluster"><div class="btn-pad wide" data-k="LEFT">&#9668; STEER</div><div class="btn-pad wide" data-k="RIGHT">STEER &#9658;</div></div>`;
+    right = `<div class="pad-cluster"><div class="btn-pad wide" data-k="BRAKE">BRAKE</div><div class="btn-pad wide" data-k="GAS">GAS</div></div>`;
+  } else if (profile === "fps") {
+    left = `<div class="pad-cluster"><div class="dpad"><div></div><div class="btn-pad" data-k="W">W</div><div></div><div class="btn-pad" data-k="A">A</div><div></div><div class="btn-pad" data-k="D">D</div><div></div><div class="btn-pad" data-k="S">S</div><div></div></div></div>`;
+    right = `<div class="pad-cluster" style="flex-direction:column;"><div style="display:flex;gap:6px;"><div class="btn-pad circle" data-k="RELOAD">R</div><div class="btn-pad circle" data-k="JUMP">JMP</div></div><div style="display:flex;gap:6px;"><div class="btn-pad wide" data-k="AIM">AIM</div><div class="btn-pad wide" data-k="FIRE">FIRE</div></div></div>`;
+  } else if (profile === "strategy") {
+    left = `<div class="pad-cluster"><div class="btn-pad wide" data-k="PAN">PAN</div><div class="btn-pad wide" data-k="MAP">MAP</div></div>`;
+    right = `<div class="pad-cluster"><div class="btn-pad wide" data-k="LCLICK">CLICK</div><div class="btn-pad wide" data-k="RCLICK">CMD</div></div>`;
+  } else if (profile === "fighting") {
+    left = `<div class="pad-cluster"><div class="dpad"><div></div><div class="btn-pad" data-k="UP">&#9650;</div><div></div><div class="btn-pad" data-k="LEFT">&#9668;</div><div></div><div class="btn-pad" data-k="RIGHT">&#9658;</div><div></div><div class="btn-pad" data-k="DOWN">&#9660;</div><div></div></div></div>`;
+    right = `<div class="pad-cluster"><div style="display:grid;grid-template-columns:repeat(3,48px);gap:5px;"><div class="btn-pad circle" data-k="LP">LP</div><div class="btn-pad circle" data-k="MP">MP</div><div class="btn-pad circle" data-k="HP">HP</div><div class="btn-pad circle" data-k="LK">LK</div><div class="btn-pad circle" data-k="MK">MK</div><div class="btn-pad circle" data-k="HK">HK</div></div></div>`;
+  } else if (profile === "keyboard") {
+    left = `<div class="pad-cluster"><div class="btn-pad wide" data-k="ESC">ESC</div><div class="btn-pad wide" data-k="TAB">TAB</div></div>`;
+    right = `<div class="pad-cluster"><div class="btn-pad wide" data-k="SPACE">SPACE</div><div class="btn-pad wide" data-k="ENTER">ENTER</div></div>`;
+  } else {
+    left = `<div class="pad-cluster"><div class="dpad"><div></div><div class="btn-pad" data-k="UP">&#9650;</div><div></div><div class="btn-pad" data-k="LEFT">&#9668;</div><div></div><div class="btn-pad" data-k="RIGHT">&#9658;</div><div></div><div class="btn-pad" data-k="DOWN">&#9660;</div><div></div></div></div>`;
+    right = `<div class="pad-cluster"><div class="face-grid"><div></div><div class="btn-pad circle" data-k="Y">Y</div><div></div><div class="btn-pad circle" data-k="X">X</div><div></div><div class="btn-pad circle" data-k="B">B</div><div></div><div class="btn-pad circle" data-k="A">A</div><div></div></div></div>`;
+  }
+
+  vpad.innerHTML = left + right;
+  vpad.querySelectorAll("[data-k]").forEach(btn => bindPadBtn(btn, btn.dataset.k));
+}
+
+loadState();
+</script>
+</body>
+</html>
