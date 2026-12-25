@@ -287,8 +287,7 @@ class MainActivity : AppCompatActivity() {
             appendLine("Selected Driver: ${gpu.recommendedDriver}")
             append("DX Wrapper: ${gpu.recommendedDxWrapper}")
         }
-        tvStorageDetails.text = "Imported games: ${games.size} (${DeviceProfiler.formatBytes(libBytes)})
-Free storage: ${DeviceProfiler.formatBytes(gpu.freeBytes)}"
+        tvStorageDetails.text = "Imported games: ${games.size} (${DeviceProfiler.formatBytes(libBytes)})\nFree storage: ${DeviceProfiler.formatBytes(gpu.freeBytes)}"
     }
 
     private fun renderPacksSummary() {
@@ -336,8 +335,7 @@ Free storage: ${DeviceProfiler.formatBytes(gpu.freeBytes)}"
 
             val metaTv = TextView(this).apply {
                 val sz = if (p.sizeBytes > 0L) DeviceProfiler.formatBytes(p.sizeBytes) else "manifest"
-                text = "${p.category} · ${p.version} · $sz
-${p.notes}"
+                text = "${p.category} · ${p.version} · $sz\n${p.notes}"
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                 textSize = 11f
                 setPadding(0, 4, 0, 0)
