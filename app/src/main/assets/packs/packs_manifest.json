@@ -1,0 +1,65 @@
+{
+  "generatedBy": "default_stub (overwritten by scripts/fetch_runtime_packs.sh in CI)",
+  "packs": [
+    {
+      "id": "dos",
+      "name": "DOS Core (create-dosbox / js-dos v7)",
+      "category": "MS-DOS",
+      "version": "7.4.6",
+      "status": "BUILD WITH CI",
+      "assetPath": "dos/wdosbox.wasm",
+      "sizeBytes": 0,
+      "sha256": "",
+      "runnableInApp": true,
+      "notes": "Single-threaded WASM engine downloaded by GitHub Actions; plays MS-DOS games offline."
+    },
+    {
+      "id": "windows",
+      "name": "Windows Core (Kron4ek Wine WoW64)",
+      "category": "Windows",
+      "version": "latest",
+      "status": "BUILD WITH CI",
+      "assetPath": "packs/wine-amd64-wow64.tar.xz",
+      "sizeBytes": 0,
+      "sha256": "",
+      "runnableInApp": false,
+      "notes": "Official x86_64 Linux Wine archive staged inside APK (Android 15 blocks execve from app storage; pair with Winlator v11.2+ for live PE32/PE64 execution)."
+    },
+    {
+      "id": "translator",
+      "name": "CPU Translator Libs (Box64 x86 libs)",
+      "category": "Translation",
+      "version": "v0.4.4",
+      "status": "BUILD WITH CI",
+      "assetPath": "packs/box64-bundle-x86-libs-v0.4.4.tar.gz",
+      "sizeBytes": 0,
+      "sha256": "1d4a8787a8a92267c1be673ec194c69e3bb33d14c800575d94131084142fcff0",
+      "runnableInApp": false,
+      "notes": "x86 guest support library bundle from ptitSeb/box64 (ARM64 host binary requires Linux/PRoot container)."
+    },
+    {
+      "id": "graphics",
+      "name": "Graphics Wrappers (DXVK 1.10.3 + VKD3D-Proton 3.2)",
+      "category": "Graphics",
+      "version": "1.10.3 / 3.2",
+      "status": "BUILD WITH CI",
+      "assetPath": "packs/dxvk-1.10.3.tar.gz",
+      "sizeBytes": 0,
+      "sha256": "",
+      "runnableInApp": false,
+      "notes": "DXVK 1.10.3 chosen for Mali-G77 MC9 compatibility; VKD3D-Proton 3.2 staged alongside."
+    },
+    {
+      "id": "gpu",
+      "name": "GPU Driver Profile (Vortek / System Vulkan vs Turnip)",
+      "category": "Vulkan",
+      "version": "auto",
+      "status": "AUTO PROFILE",
+      "assetPath": "",
+      "sizeBytes": 0,
+      "sha256": "",
+      "runnableInApp": false,
+      "notes": "Auto-detects Motorola Edge 40 (Dimensity 8020 / Mali-G77 MC9) -> System Vulkan / Vortek + DXVK 1.10.3 or WineD3D. Turnip is Adreno-only."
+    }
+  ]
+}
