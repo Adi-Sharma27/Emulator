@@ -1,0 +1,188 @@
+name: Build PocketPC Emu APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+    inputs:
+      bundle_windows_packs:
+        description: "Bundle DXVK 1.10.3 + VKD3D-Proton 3.2 + Box64 v0.4.4 x86 libs inside APK (~45 MB extra)"
+        required: false
+        default: "true"
+        type: choice
+        options: [ "true", "false" ]
+      bundle_wine:
+        description: "Also bundle latest Kron4ek Wine WoW64 Linux archive inside APK (large APK)"
+        required: false
+        default: "false"
+        type: choice
+        options: [ "false", "true" ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Locate Android project
+        id: locate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Building commit: ${{ github.sha }}"
+          echo "Repo root files:"
+          ls -la
+
+          if [ -f "./settings.gradle.kts" ] || [ -f "./settings.gradle" ]; then
+            PROJECT_DIR="."
+            mapfile -t IGNORED < <(find . -mindepth 2 -maxdepth 3 -not -path './.git/*' \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | sort)
+            if [ "${#IGNORED[@]}" -gt 0 ]; then
+              echo "::warning::Ignoring leftover nested Gradle project(s) and building repository root (.):"
+              printf '  %s\n' "${IGNORED[@]}"
+            fi
+          else
+            mapfile -t FOUND < <(find . -maxdepth 3 -not -path './.git/*' \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | sort)
+            if [ "${#FOUND[@]}" -eq 0 ]; then
+              echo "::error::No settings.gradle.kts or settings.gradle found within 3 levels of repo root."
+              exit 1
+            elif [ "${#FOUND[@]}" -eq 1 ]; then
+              PROJECT_DIR="$(dirname "${FOUND[0]}")"
+            else
+              V2_CANDIDATES=()
+              for f in "${FOUND[@]}"; do
+                d="$(dirname "$f")"
+                if [ -d "$d/app/src/main" ] && ! grep -rnE "Add Game Archive|Search library\.\.\." "$d/app/src/main" >/dev/null 2>&1; then
+                  V2_CANDIDATES+=("$d")
+                fi
+              done
+              if [ "${#V2_CANDIDATES[@]}" -eq 1 ]; then
+                PROJECT_DIR="${V2_CANDIDATES[0]}"
+                echo "::warning::Multiple nested Gradle projects found; automatically selected $PROJECT_DIR and ignored legacy copies."
+              else
+                echo "::error::Multiple Gradle projects found and root has no settings.gradle.kts:"
+                printf '  %s\n' "${FOUND[@]}"
+                exit 1
+              fi
+            fi
+          fi
+
+          echo "Selected PROJECT_DIR=$PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+          if [ -d "$PROJECT_DIR/app/src/main" ] && grep -rnE "Add Game Archive|Search library\.\.\." "$PROJECT_DIR/app/src/main" >/dev/null 2>&1; then
+            echo "::error::Old v1 UI detected in $PROJECT_DIR/app/src/main. Upload the latest package files to overwrite the root app/ folder."
+            grep -rnE "Add Game Archive|Search library\.\.\." "$PROJECT_DIR/app/src/main" || true
+            exit 1
+          fi
+
+          if [ -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "App Gradle config:"
+            grep -E "versionCode|versionName|compileSdk|targetSdk|junrar" "$PROJECT_DIR/app/build.gradle.kts" || true
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          verify-signature: true
+
+      - name: Ensure Android SDK 35 components
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_DIR"
+            exit 1
+          fi
+
+          (yes || true) | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Generate launcher icons
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "scripts/generate_icons.py" ]; then
+            echo "::error::Missing scripts/generate_icons.py in ${{ steps.locate.outputs.project_dir }}"
+            exit 1
+          fi
+          python3 scripts/generate_icons.py
+
+      - name: Fetch offline runtime packs (create-dosbox / js-dos v7 + Windows packs)
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
+        env:
+          BUNDLE_WINDOWS_PACKS: ${{ github.event.inputs.bundle_windows_packs || 'true' }}
+          BUNDLE_WINE: ${{ github.event.inputs.bundle_wine || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "scripts/fetch_runtime_packs.sh" ]; then
+            echo "::error::Missing scripts/fetch_runtime_packs.sh in ${{ steps.locate.outputs.project_dir }}"
+            exit 1
+          fi
+          chmod +x scripts/fetch_runtime_packs.sh
+          bash scripts/fetch_runtime_packs.sh
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.9"
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon clean :app:assembleDebug
+          else
+            gradle --no-daemon clean :app:assembleDebug
+          fi
+          ls -lh app/build/outputs/apk/debug/
+
+      - name: Tag APK with build number and commit SHA
+        id: pkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          OUT_APK="${{ steps.locate.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$OUT_APK" ]; then
+            echo "::error::Expected APK not found at $OUT_APK"
+            exit 1
+          fi
+          DEST="$RUNNER_TEMP/PocketPC-Emu-build${{ github.run_number }}-${SHORT_SHA}.apk"
+          cp "$OUT_APK" "$DEST"
+          echo "apk_path=$DEST" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: PocketPC-Emu-build-${{ github.run_number }}
+          path: ${{ steps.pkg.outputs.apk_path }}
+          if-no-files-found: error
+          retention-days: 14
